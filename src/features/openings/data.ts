@@ -321,7 +321,7 @@ export const OPENINGS: Opening[] = [
     intro:
       'O preto golpeia o centro já no 1º lance com ...d5. Direta e fácil de aprender: a dama sai cedo, mas com um plano claro de desenvolvimento sólido.',
     historia:
-      'É uma das aberturas mais antigas registradas (mencionada por Lucena em 1497). Por décadas foi vista com desconfiança por expor a dama, mas ganhou respeito quando Anand a usou para vencer Kasparov em 1995. Hoje é uma escolha popular entre amadores e até em blitz de elite (Carlsen já a empunhou), por ser direta e de pouca teoria.',
+      'É uma das aberturas mais antigas registradas (mencionada por Lucena em 1497). Por décadas foi vista com desconfiança por expor a dama, mas ganhou visibilidade em 1995, quando Anand a levou ao match pelo título mundial contra Kasparov (que venceu aquela partida). Hoje é uma escolha popular entre amadores e até em blitz de elite (Carlsen já a empunhou), por ser direta e de pouca teoria.',
     plies: [
       { san: 'e4', note: 'Ocupa o centro.' },
       {
@@ -438,7 +438,7 @@ export const OPENINGS: Opening[] = [
     intro:
       'Recusa o Gambito da Dama com ...c6 em vez de ...e6, mantendo livre a diagonal do bispo de c8. Sólida como uma rocha, foi a defesa de campeões do mundo.',
     historia:
-      'Ganhou destaque nos anos 1930–40 com a escola soviética (Alekhine, Euwe, Botvinnik). Sua reputação de solidez extrema fez dela arma de match mundial: Anand e depois Carlsen a usaram para igualar com pretas. O charme é resolver o problema do bispo de c8 sem trancá-lo, ao custo de um desenvolvimento mais lento.',
+      'Ganhou destaque nos anos 1930–40 nas mãos de Alekhine, Euwe e Botvinnik. Sua reputação de solidez extrema fez dela arma de match mundial: Anand e depois Carlsen a usaram para igualar com pretas. O charme é resolver o problema do bispo de c8 sem trancá-lo, ao custo de um desenvolvimento mais lento.',
     plies: [
       { san: 'd4', note: 'Ocupa o centro pelo flanco da dama.' },
       { san: 'd5', note: 'Resposta simétrica.' },

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Play } from './features/play/Play';
 import { Trainer } from './features/openings/Trainer';
-import { Analise } from './features/analysis/Analise';
+import { Analise, type PgnEnviado } from './features/analysis/Analise';
 import { Puzzles } from './features/puzzles/Puzzles';
 import { Michuri } from './components/Michuri';
 import { Splash } from './components/Splash';
@@ -14,7 +14,7 @@ import {
   logout,
   tratarRedirect,
 } from './core/lichessAuth';
-import type { Puzzle } from './core/puzzles';
+import { carregarErros, salvarErros, type Puzzle } from './core/puzzles';
 import './App.css';
 
 type Aba = 'jogar' | 'aberturas' | 'analise' | 'puzzles';
@@ -24,7 +24,7 @@ export function App() {
   // Pula a splash quando estamos voltando do login do Lichess (mostra o resultado).
   const [splash, setSplash] = useState(() => !ehRetornoOAuth());
   // PGN enviado da aba Jogar para a aba Análise.
-  const [pgnAnalise, setPgnAnalise] = useState<string | undefined>();
+  const [pgnAnalise, setPgnAnalise] = useState<PgnEnviado | undefined>();
 
   // Estado de login no Lichess.
   const [lichessLogado, setLichessLogado] = useState(estaLogado());
@@ -33,15 +33,24 @@ export function App() {
   const [cfgAberta, setCfgAberta] = useState(false);
   const [progAberta, setProgAberta] = useState(false);
 
-  // Puzzles gerados a partir dos erros da última partida analisada.
-  const [errosPuzzles, setErrosPuzzles] = useState<Puzzle[]>([]);
+  // Puzzles gerados a partir dos erros da última partida analisada (guardados no
+  // aparelho, para não sumirem ao recarregar).
+  const [errosPuzzles, setErrosPuzzles] = useState<Puzzle[]>(carregarErros);
   const [abrirErros, setAbrirErros] = useState(0);
 
-  const receberErros = useCallback((p: Puzzle[]) => setErrosPuzzles(p), []);
-  const treinarErros = useCallback(() => {
-    setAba('puzzles');
-    setAbrirErros((n) => n + 1);
+  const receberErros = useCallback((p: Puzzle[]) => {
+    if (p.length === 0) return; // partida limpa: mantém os erros anteriores para treino
+    setErrosPuzzles(p);
+    salvarErros(p);
   }, []);
+  const treinarErros = useCallback(
+    (p: Puzzle[]) => {
+      receberErros(p);
+      setAba('puzzles');
+      setAbrirErros((n) => n + 1);
+    },
+    [receberErros],
+  );
 
   // No boot: se a URL for um retorno do OAuth, conclui o login e abre a Análise.
   useEffect(() => {
@@ -72,7 +81,7 @@ export function App() {
   }, []);
 
   const enviarParaAnalise = useCallback((pgn: string) => {
-    setPgnAnalise(pgn);
+    setPgnAnalise((a) => ({ pgn, n: (a?.n ?? 0) + 1 }));
     setAba('analise');
   }, []);
 

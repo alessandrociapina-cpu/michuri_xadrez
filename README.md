@@ -64,6 +64,7 @@ src/
 ```bash
 npm install
 npm run dev        # servidor de desenvolvimento
+npm test           # testes automáticos (rodam também antes de cada publicação)
 npm run build      # build de produção (PWA) em dist/
 npm run preview    # serve o build
 ```

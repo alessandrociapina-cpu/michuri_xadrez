@@ -300,7 +300,10 @@ function Treino({
   const [pos, setPos] = useState(0); // lances da teoria já realizados
   const [feedback, setFeedback] = useState<{
     tipo: 'certo' | 'errado' | 'fim';
-    msg: string;
+    /** Comentário do lance do aluno (some só no próximo lance dele). */
+    msg?: string;
+    /** Resposta da teoria, mostrada ABAIXO do comentário, sem apagá-lo. */
+    resposta?: string;
   } | null>(null);
   const [syncSignal, setSyncSignal] = useState(0);
   const [desvio, setDesvio] = useState<{ fen: string } | null>(null);
@@ -327,14 +330,22 @@ function Treino({
     if (pos >= total || ladoDaVez === lado) return;
     const t = setTimeout(() => {
       const ply = opening.plies[pos];
+      const fim = pos + 1 >= total;
       setPos((p) => p + 1);
-      setFeedback({
-        tipo: 'certo',
-        msg: `Resposta da teoria: ${sanParaPtBr(ply.san)}. ${ply.note}`,
-      });
+      setFeedback((f) => ({
+        tipo: fim ? 'fim' : 'certo',
+        msg: f?.tipo === 'certo' ? f.msg : undefined,
+        resposta:
+          `Resposta da teoria: ${sanParaPtBr(ply.san)}. ${ply.note}` + (fim ? ' Linha completa!' : ''),
+      }));
     }, 500);
     return () => clearTimeout(t);
   }, [pos, lado, ladoDaVez, total, opening]);
+
+  // Chegou ao fim da linha → registra no progresso, seja de quem for o último lance.
+  useEffect(() => {
+    if (total > 0 && pos >= total) registrarAbertura(opening.name, 'treino');
+  }, [pos, total, opening.name]);
 
   const dests = useMemo(() => {
     if (!vezDoAluno) return new Map<Key, Key[]>();
@@ -356,7 +367,6 @@ function Treino({
         setAnalise(null);
         const novaPos = pos + 1;
         setPos(novaPos);
-        if (novaPos >= total) registrarAbertura(opening.name, 'treino');
         setFeedback(
           novaPos >= total
             ? { tipo: 'fim', msg: `Linha completa! ${esperado.note}` }
@@ -436,7 +446,10 @@ function Treino({
       <div className="trn-right">
         <div className={'treino-feedback ' + (feedback?.tipo ?? '')}>
           {feedback ? (
-            feedback.msg
+            <>
+              {feedback.msg && <p>{feedback.msg}</p>}
+              {feedback.resposta && <p className="resposta">{feedback.resposta}</p>}
+            </>
           ) : (
             <span className="placeholder">
               {vezDoAluno

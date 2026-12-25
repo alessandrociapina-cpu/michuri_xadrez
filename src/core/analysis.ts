@@ -111,13 +111,22 @@ function uciParaPtbr(fen: string, uci?: string): string | undefined {
   }
 }
 
-function classePorPerda(perda: number): Classe {
+/** Classes "ruins", da mais leve para a mais grave. */
+const GRAVIDADE: Classe[] = ['ok', 'impreciso', 'erro', 'errograve'];
+
+/**
+ * Classifica um lance pela avaliação perdida. Só peões perdidos não bastam: quem
+ * já está ganho e dá um mate mais lento (ou cai de +12 para +10) não errou. Por
+ * isso um lance só conta como ruim se TAMBÉM derrubou a chance de vitória.
+ * `perda` em cp; `quedaWin` em pontos percentuais (0–100).
+ */
+export function classificarLance(perda: number, quedaWin: number): Classe {
   if (perda <= 10) return 'melhor';
   if (perda <= 35) return 'bom';
   if (perda <= 80) return 'ok';
-  if (perda <= 150) return 'impreciso';
-  if (perda <= 300) return 'erro';
-  return 'errograve';
+  const porPeoes = perda <= 150 ? 1 : perda <= 300 ? 2 : 3;
+  const porChance = quedaWin <= 7.5 ? 0 : quedaWin <= 13.5 ? 1 : quedaWin <= 25 ? 2 : 3;
+  return GRAVIDADE[Math.min(porPeoes, porChance)];
 }
 
 function contagemVazia(): ContagemClasse {
@@ -230,12 +239,14 @@ export async function analisarPartida(
     // Eval realizada após o lance jogado (perspectiva dele) = -eval da posição seguinte.
     const realMover = -evalVez[k + 1];
     const perda = Math.max(0, melhorMover - realMover);
+    const wpAntes = winPct(melhorMover);
+    const wpDepois = winPct(realMover);
 
     let classe: Classe;
     if (k < lancesNaTeoria) {
       classe = 'livro';
     } else {
-      classe = classePorPerda(perda);
+      classe = classificarLance(perda, wpAntes - wpDepois);
       // Brilhante: lance quase perfeito que SACRIFICA material e segue ganhando.
       // Detectamos o sacrifício comparando o material de quem moveu antes do
       // lance e depois da resposta do adversário (duas posições à frente).
@@ -248,8 +259,6 @@ export async function analisarPartida(
 
     contagem[mover][classe] += 1;
 
-    const wpAntes = winPct(melhorMover);
-    const wpDepois = winPct(realMover);
     somaPrec[mover] += precisaoLance(wpAntes, wpDepois);
     qtd[mover] += 1;
 

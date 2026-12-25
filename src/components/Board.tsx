@@ -26,6 +26,14 @@ function svgTabuleiro(light: string, dark: string): string {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
+/**
+ * De quem é a vez, segundo o FEN. O chessground destaca em vermelho o rei de quem
+ * tem a vez — por isso ela precisa ser a real, e não a de quem pode mover aqui.
+ */
+function corDaVezFen(fen: string): 'white' | 'black' {
+  return fen.split(' ')[1] === 'b' ? 'black' : 'white';
+}
+
 export type BoardProps = {
   /** Posição atual em FEN. */
   fen: string;
@@ -97,7 +105,7 @@ export function Board({
       orientation,
       coordinates: false, // usamos coordenadas próprias, na margem (mais legíveis)
       viewOnly,
-      turnColor: movableColor ?? 'white',
+      turnColor: corDaVezFen(fen),
       check,
       lastMove,
       animation: { enabled: true, duration: 200 },
@@ -130,7 +138,7 @@ export function Board({
       fen,
       orientation,
       viewOnly,
-      turnColor: movableColor ?? 'white',
+      turnColor: corDaVezFen(fen),
       check,
       lastMove,
       movable: {

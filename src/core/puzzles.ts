@@ -22,13 +22,23 @@ export type Puzzle = {
   contexto?: string;
 };
 
+/** De quem são os erros a treinar. */
+export type LadoErros = 'white' | 'black' | 'ambos';
+
 /**
  * Gera puzzles a partir dos erros/erros graves de uma partida analisada: a
  * posição é a de ANTES do lance ruim, e a solução é o melhor lance do motor.
+ * `lado` escolhe de quem são os erros; `voce` é o lado que o usuário jogou, se
+ * soubermos (só então o texto diz "você jogou").
  */
-export function gerarPuzzlesDeErros(relatorio: Relatorio): Puzzle[] {
+export function gerarPuzzlesDeErros(
+  relatorio: Relatorio,
+  lado: LadoErros = 'ambos',
+  voce?: 'white' | 'black',
+): Puzzle[] {
   const puzzles: Puzzle[] = [];
   for (const l of relatorio.lances) {
+    if (lado !== 'ambos' && l.cor !== lado) continue;
     if (l.classe !== 'erro' && l.classe !== 'errograve') continue;
     if (!l.melhorUci || !l.fenAntes) continue;
     // Confere se o melhor lance é legal na posição (segurança).
@@ -52,7 +62,10 @@ export function gerarPuzzlesDeErros(relatorio: Relatorio): Puzzle[] {
       orientacao: l.cor,
       fonte: 'erro',
       titulo: `Lance ${l.numero}${pontos} — ${l.classe === 'errograve' ? 'erro grave' : 'erro'}`,
-      contexto: `Na partida você jogou ${l.ptbr}. Encontre o melhor lance.`,
+      contexto:
+        l.cor === voce
+          ? `Na partida você jogou ${l.ptbr}. Encontre o melhor lance.`
+          : `Na partida, as ${l.cor === 'white' ? 'brancas' : 'pretas'} jogaram ${l.ptbr}. Encontre o melhor lance.`,
     });
   }
   return puzzles;
@@ -77,4 +90,32 @@ export function solucaoPtbr(fen: string, solucao: string[], max = 6): string {
     }
   }
   return out.join(' ');
+}
+
+// ---- "Meus erros" guardados no aparelho (sobrevivem a recarregar o app) ----
+const CHAVE_ERROS = 'michuri_erros';
+
+export function salvarErros(puzzles: Puzzle[]): void {
+  try {
+    localStorage.setItem(CHAVE_ERROS, JSON.stringify(puzzles));
+  } catch {
+    /* storage indisponível — segue só em memória */
+  }
+}
+
+export function carregarErros(): Puzzle[] {
+  try {
+    const lista: unknown = JSON.parse(localStorage.getItem(CHAVE_ERROS) || '[]');
+    if (!Array.isArray(lista)) return [];
+    // Descarta itens que não formem um puzzle jogável (dado antigo/corrompido).
+    return (lista as Puzzle[]).filter((p) => {
+      try {
+        return p.fonte === 'erro' && p.solucao.length > 0 && solucaoPtbr(p.fen, p.solucao) !== '';
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return [];
+  }
 }

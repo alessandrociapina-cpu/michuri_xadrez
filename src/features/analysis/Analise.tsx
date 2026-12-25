@@ -22,7 +22,7 @@ import {
   type ExplorerResultado,
   type ExplorerGame,
 } from '../../core/lichess';
-import { gerarPuzzlesDeErros, type Puzzle } from '../../core/puzzles';
+import { gerarPuzzlesDeErros, type LadoErros, type Puzzle } from '../../core/puzzles';
 import { registrarAnalise } from '../../core/progresso';
 import { PARTIDAS_FAMOSAS, type JogoFamoso } from './famousGames';
 import './Analise.css';
@@ -36,6 +36,19 @@ const ROTULO_PROF: Record<Profundidade, string> = {
 };
 
 type Orientacao = 'white' | 'black';
+
+/** Partida enviada pela aba Jogar. `n` distingue reenvios do MESMO PGN. */
+export type PgnEnviado = { pgn: string; n: number };
+
+/** Nome com que a aba Jogar assina o usuário no PGN. */
+const NOME_USUARIO = 'Você';
+
+/** De que lado o usuário jogou, pelos cabeçalhos do PGN (undefined = não sabemos). */
+function ladoDoUsuario(cabecalhos: Record<string, string>): Orientacao | undefined {
+  if (cabecalhos.White === NOME_USUARIO) return 'white';
+  if (cabecalhos.Black === NOME_USUARIO) return 'black';
+  return undefined;
+}
 
 // Avaliação ao vivo já processada (ótica das brancas) + FEN a que pertence.
 type VivoView = { cpBrancas: number; depth: number; pv: string[]; fen: string };
@@ -51,16 +64,17 @@ export function Analise({
   onTreinarErros,
 }: {
   ativo: boolean;
-  pgnInicial?: string;
+  pgnInicial?: PgnEnviado;
   lichessLogado: boolean;
   lichessErro?: string;
   onEntrarLichess: () => void;
   onSairLichess: () => void;
   onErrosPuzzles: (p: Puzzle[]) => void;
-  onTreinarErros: () => void;
+  onTreinarErros: (p: Puzzle[]) => void;
 }) {
   const engineRef = useRef<Engine | null>(null);
-  const abortarRef = useRef(false);
+  const analiseIdRef = useRef(0); // muda ao cancelar ou trocar de partida
+  const loteRef = useRef(false); // há uma análise em lote usando o motor?
 
   const [sans, setSans] = useState<string[]>([]);
   const [ply, setPly] = useState(0);
@@ -79,6 +93,11 @@ export function Analise({
   const [mudo, setMudoLocal] = useState(estaMudo());
   const [ajuda, setAjuda] = useState(false);
   const [jogo, setJogo] = useState<JogoFamoso | null>(null);
+
+  // Lado que o usuário jogou (só sabemos quando a partida veio da aba Jogar) e de
+  // quem são os erros a treinar.
+  const [voce, setVoce] = useState<Orientacao | undefined>();
+  const [ladoErros, setLadoErros] = useState<LadoErros>('ambos');
 
   // Base de dados Lichess (Módulo 2): explorer de partidas de mestres.
   const [nuvemAberta, setNuvemAberta] = useState(false);
@@ -112,27 +131,59 @@ export function Analise({
   // Libera o motor ao desmontar.
   useEffect(() => {
     return () => {
-      abortarRef.current = true;
+      analiseIdRef.current++;
       engineRef.current?.dispose();
       engineRef.current = null;
     };
   }, []);
 
+  // Interrompe a análise em lote, se houver; o que ela devolver será descartado.
+  const cancelarAnalise = useCallback(() => {
+    analiseIdRef.current++;
+    if (loteRef.current) engineRef.current?.stop();
+    loteRef.current = false;
+    setAnalisando(false);
+  }, []);
+
+  // ÚNICO caminho para trocar a partida da tela. Encerra a análise em andamento,
+  // para o relatório de uma partida nunca aparecer em outra.
+  const abrirPartida = useCallback(
+    (
+      s: string[],
+      opcoes: { ply: number; jogo?: JogoFamoso; cabecalhos?: Record<string, string> },
+    ) => {
+      cancelarAnalise();
+      const lado = ladoDoUsuario(opcoes.cabecalhos ?? {});
+      setSans(s);
+      setPly(opcoes.ply);
+      setRelatorio(null);
+      setJogo(opcoes.jogo ?? null);
+      setVoce(lado);
+      setLadoErros(lado ?? 'ambos');
+      setAviso(undefined);
+      setMostrarImport(false);
+      setTocando(false);
+    },
+    [cancelarAnalise],
+  );
+
+  // O que está na tela agora, para o efeito abaixo consultar sem depender disso.
+  const telaRef = useRef({ sans, jogo, voce });
+  telaRef.current = { sans, jogo, voce };
+
   // Carrega o PGN vindo de outra aba (botão "Analisar" em Jogar).
   useEffect(() => {
     if (!pgnInicial) return;
     try {
-      const { sans: s } = lerPgn(pgnInicial);
-      setSans(s);
-      setPly(s.length);
-      setRelatorio(null);
-      setJogo(null);
-      setAviso(undefined);
-      setMostrarImport(false);
+      const { sans: s, cabecalhos } = lerPgn(pgnInicial.pgn);
+      // Já é a partida aberta? Mantém o relatório em vez de obrigar a refazê-lo.
+      const t = telaRef.current;
+      if (!t.jogo && t.voce === ladoDoUsuario(cabecalhos) && t.sans.join(' ') === s.join(' ')) return;
+      abrirPartida(s, { ply: s.length, cabecalhos });
     } catch {
       /* PGN da própria aba é confiável; ignora falhas silenciosamente */
     }
-  }, [pgnInicial]);
+  }, [pgnInicial, abrirPartida]);
 
   // Carrega uma partida histórica pré-cadastrada para estudo.
   const carregarFamosa = useCallback((id: string) => {
@@ -141,33 +192,21 @@ export function Analise({
       setJogo(null);
       return;
     }
-    setJogo(g);
-    setSans(g.sans);
-    setPly(0);
-    setRelatorio(null);
-    setAviso(undefined);
-    setMostrarImport(false);
-    setTocando(false);
-  }, []);
+    abrirPartida(g.sans, { ply: 0, jogo: g });
+  }, [abrirPartida]);
 
   // Carrega no tabuleiro um PGN qualquer (ex.: partida vinda do explorer do Lichess).
   const carregarPgnTexto = useCallback((pgn: string): boolean => {
     try {
-      const { sans: s } = lerPgn(pgn);
-      setSans(s);
-      setPly(0);
-      setRelatorio(null);
-      setJogo(null);
-      setAviso(undefined);
-      setMostrarImport(false);
-      setTocando(false);
+      const { sans: s, cabecalhos } = lerPgn(pgn);
+      abrirPartida(s, { ply: 0, cabecalhos });
       setNuvemAberta(false); // foca no tabuleiro
       return true;
     } catch (e) {
       setAviso((e as Error).message);
       return false;
     }
-  }, []);
+  }, [abrirPartida]);
 
   // Estado da ação sobre uma partida do explorer (id em carregamento).
   const [mestreCarregando, setMestreCarregando] = useState<string | null>(null);
@@ -258,7 +297,7 @@ export function Analise({
   // NÃO zeramos o valor anterior ao trocar de posição (a barra mantém o último e
   // desliza), evitando o efeito de piscar. Debounce de 350 ms.
   useEffect(() => {
-    if (!aoVivo || !ativo || posicao.fim) return;
+    if (!aoVivo || !ativo || posicao.fim || analisando) return;
     const fen = posicao.fen;
     const brancasVez = posicao.brancasVez;
     const depth = profViva === 'inf' ? undefined : profViva === 'd14' ? 14 : 18;
@@ -275,7 +314,7 @@ export function Analise({
       engineRef.current?.stopLive();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aoVivo, ativo, posicao.fen, posicao.fim, posicao.brancasVez, profViva]);
+  }, [aoVivo, ativo, analisando, posicao.fen, posicao.fim, posicao.brancasVez, profViva]);
 
   // Desliga a análise ao vivo ao sair da aba (libera o motor).
   useEffect(() => {
@@ -321,18 +360,12 @@ export function Analise({
 
   const carregarPgn = useCallback(() => {
     try {
-      const { sans: s } = lerPgn(pgnTexto);
-      setSans(s);
-      setPly(s.length);
-      setRelatorio(null);
-      setJogo(null);
-      setAviso(undefined);
-      setMostrarImport(false);
-      setTocando(false);
+      const { sans: s, cabecalhos } = lerPgn(pgnTexto);
+      abrirPartida(s, { ply: s.length, cabecalhos });
     } catch (e) {
       setAviso((e as Error).message);
     }
-  }, [pgnTexto]);
+  }, [pgnTexto, abrirPartida]);
 
   const copiarPgn = useCallback(async () => {
     const texto = gerarPgn(sans);
@@ -399,32 +432,41 @@ export function Analise({
     setAnalisando(true);
     setProgresso(0);
     setAviso(undefined);
-    abortarRef.current = false;
+    const id = ++analiseIdRef.current;
+    loteRef.current = true;
+    const obsoleta = () => id !== analiseIdRef.current;
     try {
       const rel = await analisarPartida(
         sans,
         eng,
         MOVETIME[profundidade],
-        (feito, total) => setProgresso(Math.round((feito / total) * 100)),
-        () => abortarRef.current,
+        (feito, total) => {
+          if (!obsoleta()) setProgresso(Math.round((feito / total) * 100));
+        },
+        obsoleta,
       );
-      if (rel) {
+      if (rel && !obsoleta()) {
         setRelatorio(rel);
         setPly(0);
-        onErrosPuzzles(gerarPuzzlesDeErros(rel)); // alimenta o "Treine seus erros"
-        registrarAnalise(Math.max(rel.precisao.white, rel.precisao.black));
+        // Partida do próprio usuário: os erros DELE já ficam em "Meus erros".
+        if (voce) onErrosPuzzles(gerarPuzzlesDeErros(rel, voce, voce));
+        registrarAnalise(voce ? rel.precisao[voce] : Math.max(rel.precisao.white, rel.precisao.black));
       }
     } catch (e) {
-      setAviso(`Falha na análise: ${(e as Error).message}`);
+      if (!obsoleta()) setAviso(`Falha na análise: ${(e as Error).message}`);
     } finally {
-      setAnalisando(false);
+      if (!obsoleta()) {
+        loteRef.current = false;
+        setAnalisando(false);
+      }
     }
-  }, [sans, analisando, profundidade, garantirEngine]);
+  }, [sans, analisando, profundidade, garantirEngine, voce, onErrosPuzzles]);
 
-  const cancelarAnalise = useCallback(() => {
-    abortarRef.current = true;
-    engineRef.current?.stop();
-  }, []);
+  // Erros que o botão "Treinar" vai abrir, conforme o lado escolhido.
+  const errosTreino = useMemo(
+    () => (relatorio ? gerarPuzzlesDeErros(relatorio, ladoErros, voce) : []),
+    [relatorio, ladoErros, voce],
+  );
 
   const alternarMudo = useCallback(() => {
     const novo = !mudo;
@@ -667,12 +709,12 @@ export function Analise({
 
         <div className="ana-vivo">
           <div className="ana-vivo-top">
-            <label className={'switch' + (!temPartida ? ' off' : '')}>
+            <label className={'switch' + (!temPartida || analisando ? ' off' : '')}>
               <input
                 type="checkbox"
                 checked={aoVivo}
                 onChange={alternarAoVivo}
-                disabled={!temPartida}
+                disabled={!temPartida || analisando}
               />
               <span className="switch-tr" />
               <span className="switch-tx">Análise ao vivo</span>
@@ -723,9 +765,31 @@ export function Analise({
         {relatorio && <Resumo relatorio={relatorio} />}
 
         {relatorio && qtdErros(relatorio) > 0 && (
-          <button className="btn primary ana-treinar" onClick={onTreinarErros}>
-            🎯 Treinar meus erros ({qtdErros(relatorio)})
-          </button>
+          <div className="ana-treino-bloco">
+            <label className="lbl" htmlFor="lado-erros">
+              Treinar os erros de quem?
+            </label>
+            <select
+              id="lado-erros"
+              value={ladoErros}
+              onChange={(e) => setLadoErros(e.target.value as LadoErros)}
+            >
+              <option value="white">Brancas{voce === 'white' ? ' (você)' : ''}</option>
+              <option value="black">Pretas{voce === 'black' ? ' (você)' : ''}</option>
+              <option value="ambos">Os dois lados</option>
+            </select>
+            <button
+              className="btn primary ana-treinar"
+              onClick={() => onTreinarErros(errosTreino)}
+              disabled={errosTreino.length === 0}
+            >
+              {errosTreino.length === 0
+                ? ladoErros === voce
+                  ? '👏 Você não cometeu erros'
+                  : 'Nenhum erro deste lado'
+                : `🎯 Treinar ${ladoErros === voce ? 'meus erros' : 'os erros'} (${errosTreino.length})`}
+            </button>
+          </div>
         )}
 
         {relatorio && relatorio.lances.length > 1 && (

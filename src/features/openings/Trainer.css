@@ -218,6 +218,14 @@
   color: #ddd3bc;
   min-height: 96px;
 }
+.treino-feedback p {
+  margin: 0;
+}
+.treino-feedback p + .resposta {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
 .treino-feedback .placeholder {
   color: var(--muted);
   font-style: italic;

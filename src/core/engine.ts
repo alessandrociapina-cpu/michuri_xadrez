@@ -45,6 +45,14 @@ function suportaWasm(): boolean {
   }
 }
 
+/** Rejeição de um pedido que foi substituído por outro mais novo (não é falha). */
+export class BuscaCancelada extends Error {
+  constructor() {
+    super('Cálculo substituído por um pedido mais novo.');
+    this.name = 'BuscaCancelada';
+  }
+}
+
 export class Engine {
   private w: Worker;
   private movetime = 700;
@@ -67,6 +75,17 @@ export class Engine {
   /** Análise contínua (ao vivo): callback de atualização e estado. */
   private liveOnUpdate?: (u: LiveInfo) => void;
   private aoVivo = false;
+
+  /**
+   * Controle de buscas. Se mandarmos um "go" enquanto o motor ainda calcula, esta
+   * build responde DOIS "bestmove" — e o segundo seria atribuído à posição
+   * seguinte. Por isso só há uma busca por vez: paramos a atual, esperamos o
+   * "bestmove" dela e só então começamos a próxima. Vale sempre o último pedido.
+   */
+  private buscando = false;
+  private pedido = 0;
+  private pedidoVivo = -1;
+  private esperandoOcioso: Array<() => void> = [];
 
   /** Mensagem do último erro do worker, para diagnóstico na UI. */
   erro?: string;
@@ -153,6 +172,7 @@ export class Engine {
         }
       } else if (line.startsWith('bestmove')) {
         const uci = line.split(' ')[1];
+        this.ficouOcioso();
         const resolve = this.resolveLance;
         this.resolveLance = undefined;
         this.rejeitaLance = undefined;
@@ -177,7 +197,7 @@ export class Engine {
    * handshake antes de pedir o cálculo.
    */
   async bestMove(fen: string): Promise<string> {
-    await this.pronto;
+    await this.reservarBusca();
     return this.go(fen, this.movetime);
   }
 
@@ -190,7 +210,7 @@ export class Engine {
     fen: string,
     movetimeMs = 900,
   ): Promise<{ best: string; cp?: number; mate?: number }> {
-    await this.pronto;
+    await this.reservarBusca();
     this.ultimoCp = undefined;
     this.ultimoMate = undefined;
     const best = await this.go(fen, movetimeMs);
@@ -206,22 +226,72 @@ export class Engine {
     fen: string,
     opts: { depth?: number; onUpdate: (u: LiveInfo) => void },
   ): Promise<void> {
-    await this.pronto;
-    this.stopLive();
+    try {
+      await this.reservarBusca(true);
+    } catch (e) {
+      if (e instanceof BuscaCancelada) return; // outra posição já tomou a vez
+      throw e;
+    }
     this.send('setoption name Skill Level value 20');
     this.aoVivo = true;
     this.liveOnUpdate = opts.onUpdate;
+    this.buscando = true;
     this.send(`position fen ${fen}`);
     if (opts.depth && opts.depth > 0) this.send(`go depth ${opts.depth}`);
     else this.send('go infinite');
   }
 
-  /** Interrompe a análise contínua, se houver. */
+  /**
+   * Interrompe a análise contínua, se houver (inclusive uma que ainda esteja
+   * esperando a vez). Não mexe num cálculo comum pedido depois dela.
+   */
   stopLive(): void {
-    if (!this.aoVivo) return;
+    if (this.pedidoVivo !== this.pedido) return;
+    this.pedido++;
     this.aoVivo = false;
     this.liveOnUpdate = undefined;
-    this.send('stop');
+    if (this.buscando) this.send('stop');
+  }
+
+  /**
+   * Garante o motor livre para uma nova busca. Se já houver outra em andamento,
+   * ela é interrompida e esperamos o "bestmove" dela. Lança BuscaCancelada se um
+   * pedido ainda mais novo chegar nesse meio-tempo.
+   */
+  private async reservarBusca(aoVivo = false): Promise<void> {
+    const meu = ++this.pedido;
+    if (aoVivo) this.pedidoVivo = meu;
+    this.aoVivo = false;
+    this.liveOnUpdate = undefined;
+    const rejeitarAnterior = this.rejeitaLance;
+    this.resolveLance = undefined;
+    this.rejeitaLance = undefined;
+    rejeitarAnterior?.(new BuscaCancelada());
+
+    await this.pronto;
+    if (meu === this.pedido && this.buscando) {
+      this.send('stop');
+      await this.esperarOcioso();
+    }
+    if (meu !== this.pedido) throw new BuscaCancelada();
+  }
+
+  private ficouOcioso(): void {
+    this.buscando = false;
+    const lista = this.esperandoOcioso;
+    this.esperandoOcioso = [];
+    lista.forEach((f) => f());
+  }
+
+  /** Espera o fim da busca atual; se o motor não acusar, segue após 2 s. */
+  private esperarOcioso(): Promise<void> {
+    return new Promise((res) => {
+      const t = setTimeout(() => this.ficouOcioso(), 2000);
+      this.esperandoOcioso.push(() => {
+        clearTimeout(t);
+        res();
+      });
+    });
   }
 
   private go(fen: string, movetimeMs: number): Promise<string> {
@@ -254,6 +324,7 @@ export class Engine {
       };
       this.resolveLance = envolver;
       this.rejeitaLance = envolverErro;
+      this.buscando = true;
       this.send(`position fen ${fen}`);
       this.send(`go movetime ${movetimeMs}`);
     });

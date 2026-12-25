@@ -54,7 +54,7 @@ export function Configuracoes({ onFechar }: { onFechar: () => void }) {
               <option value="white">Brancas</option>
               <option value="black">Pretas</option>
             </select>
-            <p className="cfg-hint">O lado vale a partir da próxima partida.</p>
+            <p className="cfg-hint">Com uma partida em andamento, o lado vale a partir da próxima.</p>
           </section>
 
           <section className="cfg-sec">

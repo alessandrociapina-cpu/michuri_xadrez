@@ -19,6 +19,13 @@ import {
 } from '../../core/chess';
 import { Engine, NIVEIS, type Nivel, type LiveInfo } from '../../core/engine';
 import { useSettings } from '../../core/settings';
+import {
+  carregarPartida,
+  desfazerLance,
+  lancesDoJogador,
+  salvarPartida,
+  type LadoPartida,
+} from '../../core/partida';
 import { registrarPartida } from '../../core/progresso';
 import { sanParaPtBr } from '../../core/notation';
 import { detectarAbertura } from '../../core/openingDetect';
@@ -32,8 +39,6 @@ type ProfViva = 'd14' | 'd18' | 'inf';
 // barra não "piscar" ao trocar de posição.
 type VivoView = { cpBrancas: number; depth: number; pv: string[]; fen: string };
 
-type Lado = 'white' | 'black';
-
 // Casas de promoção pendentes: guardamos origem/destino enquanto o jogador
 // escolhe a peça.
 type PromocaoPendente = { from: Key; to: Key };
@@ -45,17 +50,27 @@ export function Play({
   ativo: boolean;
   onAnalisar?: (pgn: string) => void;
 }) {
-  const chessRef = useRef<Chess>(new Chess());
-  const engineRef = useRef<Engine | null>(null);
-  const fimRegistradoRef = useRef(false); // garante 1 registro de progresso por partida
+  // Nível e lado preferidos vêm das Configurações globais (fora do painel).
+  const { nivel, lado: ladoPreferido } = useSettings();
 
-  // Nível e lado vêm das Configurações globais (persistidos, fora do painel).
-  const { nivel, lado } = useSettings();
+  // Retoma a partida guardada no aparelho, se houver (lida uma única vez).
+  const [salva] = useState(carregarPartida);
+  const chessRef = useRef<Chess>(salva?.chess ?? new Chess());
+  const engineRef = useRef<Engine | null>(null);
+  const fimRegistradoRef = useRef(salva?.registrada ?? false); // 1 registro de progresso por partida
+  const pedidoRef = useRef(0); // identifica o último pedido de lance ao motor
+
+  // Lado do jogador NESTA partida: fica fixo até a próxima, mesmo que a
+  // preferência mude nas Configurações.
+  const [lado, setLado] = useState<LadoPartida>(salva?.lado ?? ladoPreferido);
   const [fen, setFen] = useState<string>(chessRef.current.fen());
   // Histórico em SAN inglês (fonte para notação e detecção de abertura).
-  const [sanHist, setSanHist] = useState<string[]>([]);
+  const [sanHist, setSanHist] = useState<string[]>(salva?.sans ?? []);
+  const [partidaN, setPartidaN] = useState(0); // muda a cada nova partida
   const [pensando, setPensando] = useState(false);
-  const [fimMsg, setFimMsg] = useState<string | undefined>();
+  const [fimMsg, setFimMsg] = useState<string | undefined>(
+    () => avaliarFim(chessRef.current).motivo,
+  );
   const [promo, setPromo] = useState<PromocaoPendente | null>(null);
   const [erroMotor, setErroMotor] = useState<string | undefined>();
   const [copiado, setCopiado] = useState(false);
@@ -154,6 +169,7 @@ export function Play({
       fimRegistradoRef.current = true;
       registrarPartida(fim.vencedor === lado);
     }
+    salvarPartida({ sans: chess.history(), lado, registrada: fimRegistradoRef.current });
   }, [lado]);
 
   // Pede ao motor o lance da vez e aplica.
@@ -161,12 +177,13 @@ export function Play({
     const chess = chessRef.current;
     const eng = engineRef.current;
     if (!eng || chess.isGameOver()) return;
+    const meu = ++pedidoRef.current;
     setPensando(true);
     setErroMotor(undefined);
     try {
       const uci = await eng.bestMove(chess.fen());
       // A partida pode ter sido reiniciada enquanto o motor pensava.
-      if (chess !== chessRef.current) return;
+      if (meu !== pedidoRef.current) return;
       const from = uci.slice(0, 2);
       const to = uci.slice(2, 4);
       const promotion = uci.length > 4 ? uci.slice(4) : undefined;
@@ -177,30 +194,48 @@ export function Play({
       }
       sincronizar();
     } catch (e) {
+      if (meu !== pedidoRef.current) return;
       // Não deixa a UI "pensando" para sempre: mostra o erro real do motor.
       setErroMotor((e as Error).message);
     } finally {
-      setPensando(false);
+      if (meu === pedidoRef.current) setPensando(false);
     }
   }, [sincronizar]);
+
+  // É a vez do motor? Então ele joga. Uma única regra cobre todos os casos: abrir
+  // o app de pretas, nova partida, partida retomada e resposta a cada lance.
+  // (Depende do FEN e não de `pensando`, para pedir uma só vez por posição.)
+  useEffect(() => {
+    const chess = chessRef.current;
+    if (corDaVez(chess) !== lado && !chess.isGameOver()) void jogarMotor();
+  }, [fen, lado, partidaN, jogarMotor]);
 
   // Inicia nova partida com as configurações atuais.
   const novaPartida = useCallback(() => {
     const chess = new Chess();
     chessRef.current = chess;
     fimRegistradoRef.current = false;
+    pedidoRef.current++; // descarta a resposta de um cálculo da partida anterior
     engineRef.current?.setNivel(nivel);
+    setLado(ladoPreferido);
+    salvarPartida({ sans: [], lado: ladoPreferido, registrada: false });
     setFen(chess.fen());
     setSanHist([]);
     setFimMsg(undefined);
     setPromo(null);
     setPensando(false);
     setErroMotor(undefined);
-    // Se o jogador escolheu as pretas, o motor (brancas) abre a partida.
-    if (lado === 'black') {
-      void jogarMotor();
+    setPartidaN((n) => n + 1);
+  }, [nivel, ladoPreferido]);
+
+  // Trocar o lado nas Configurações com o tabuleiro ainda sem lances seus vale já;
+  // com a partida em andamento, só na próxima.
+  useEffect(() => {
+    if (ladoPreferido !== lado && lancesDoJogador(chessRef.current.history().length, lado) === 0) {
+      novaPartida();
     }
-  }, [nivel, lado, jogarMotor]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ladoPreferido]);
 
   // Lance do jogador (vindo do tabuleiro).
   const aoMover = useCallback(
@@ -219,9 +254,8 @@ export function Play({
         return;
       }
       sincronizar();
-      if (!chess.isGameOver()) void jogarMotor();
     },
-    [sincronizar, jogarMotor],
+    [sincronizar],
   );
 
   // Conclui uma promoção escolhida no overlay.
@@ -237,19 +271,18 @@ export function Play({
         return;
       }
       sincronizar();
-      if (!chess.isGameOver()) void jogarMotor();
     },
-    [promo, sincronizar, jogarMotor],
+    [promo, sincronizar],
   );
 
-  // Desfaz o último par de lances (jogador + motor) e devolve a vez ao jogador.
+  // Desfaz o último lance do jogador (e a resposta do motor, se houve).
   const desfazer = useCallback(() => {
     if (pensando) return;
-    const chess = chessRef.current;
-    chess.undo(); // desfaz lance do motor
-    chess.undo(); // desfaz lance do jogador
+    if (desfazerLance(chessRef.current, lado) === 0) return;
+    setPromo(null);
+    setErroMotor(undefined);
     sincronizar();
-  }, [pensando, sincronizar]);
+  }, [pensando, lado, sincronizar]);
 
   // Copia o PGN da partida atual para a área de transferência.
   const copiarPgn = useCallback(async () => {
@@ -373,7 +406,7 @@ export function Play({
           <button className="btn primary" onClick={novaPartida}>
             Nova partida
           </button>
-          <button className="btn" onClick={desfazer} disabled={pensando || sanHist.length < 2}>
+          <button className="btn" onClick={desfazer} disabled={pensando || lancesDoJogador(sanHist.length, lado) === 0}>
             Desfazer
           </button>
         </div>
@@ -504,7 +537,7 @@ function PromocaoOverlay({
   cor,
   onEscolher,
 }: {
-  cor: Lado;
+  cor: LadoPartida;
   onEscolher: (p: 'q' | 'r' | 'b' | 'n') => void;
 }) {
   return (

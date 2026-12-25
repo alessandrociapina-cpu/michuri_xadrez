@@ -204,6 +204,8 @@ export function Puzzles({
             : fromto + (mv.promotion ?? '');
         aplicarCerto(uci);
       } else {
+        // Errou: a sequência zera na hora (antes, bastava pular para mantê-la).
+        if (!tentou) registrarPuzzle(false, false);
         setTentou(true);
         setDica(false);
         setStatus('errou');
@@ -214,7 +216,7 @@ export function Puzzles({
         );
       }
     },
-    [puzzle, status, passo, aplicarCerto],
+    [puzzle, status, passo, tentou, aplicarCerto],
   );
 
   const verSolucao = useCallback(() => {
@@ -344,9 +346,9 @@ export function Puzzles({
         {semErros ? (
           <div className="pz-vazio">
             <p>
-              Você ainda não tem erros para treinar. Vá à aba <strong>Análise</strong>, analise uma
-              partida sua (ou importada) e os erros viram puzzles aqui — "ache o melhor lance que
-              faltou".
+              Você ainda não tem erros para treinar. Jogue uma partida, toque em{' '}
+              <strong>Analisar partida</strong> e os seus erros viram puzzles aqui. Numa partida
+              importada, escolha na aba <strong>Análise</strong> de quem são os erros a treinar.
             </p>
           </div>
         ) : (

@@ -56,8 +56,54 @@ function resultadoPgn(chess: Chess): string {
   return '1/2-1/2';
 }
 
+const PECA_PT_EN: Record<string, string> = { R: 'K', D: 'Q', T: 'R', B: 'B', C: 'N' };
+
+/** Aplica `f` só aos lances, preservando cabeçalhos [..] e comentários {..} e ;.. */
+function nosLances(pgn: string, f: (lances: string) => string): string {
+  return pgn
+    .split(/(^[ \t]*\[[^\n]*\][ \t]*$|\{[^}]*\}|;[^\n]*)/m)
+    .map((parte, i) => (i % 2 === 0 ? f(parte) : parte))
+    .join('');
+}
+
+/** Traduz os lances de um PGN em português (R D T B C) para o inglês (K Q R B N). */
+export function pgnPtParaEn(pgn: string): string {
+  return nosLances(pgn, (t) =>
+    t
+      .replace(/\b([RDTC])(?=[a-h]?[1-8]?x?[a-h][1-8])/g, (p) => PECA_PT_EN[p])
+      .replace(/([a-h][18])(=?)([DTC])\b/g, (_, casa: string, _ig: string, p: string) => `${casa}=${PECA_PT_EN[p]}`),
+  );
+}
+
+/** Há peças escritas em português (Cavalo, Dama ou Torre) entre os lances? */
+function pareceEmPortugues(pgn: string): boolean {
+  let achou = false;
+  nosLances(pgn, (t) => {
+    if (/\b[CDT][a-h]?[1-8]?x?[a-h][1-8]|[a-h][18]=?[CDT]\b/.test(t)) achou = true;
+    return t;
+  });
+  return achou;
+}
+
+/** Carrega o PGN, aceitando a notação em inglês ou em português. */
+function carregarPgn(texto: string): Chess {
+  const pt = pgnPtParaEn(texto);
+  const tentativas = pareceEmPortugues(texto) ? [pt] : [texto, pt];
+  let erro: unknown;
+  for (const t of tentativas) {
+    try {
+      const c = new Chess();
+      c.loadPgn(t);
+      return c;
+    } catch (e) {
+      erro = e;
+    }
+  }
+  throw erro;
+}
+
 /**
- * Interpreta um texto PGN e devolve os lances em SAN + cabeçalhos. Lança um erro
+ * Interpreta um texto PGN (lances em inglês ou em português) e devolve os lances em SAN + cabeçalhos. Lança um erro
  * com mensagem amigável (em PT-BR) se o texto não for um PGN válido.
  */
 export function lerPgn(texto: string): PartidaPgn {
@@ -66,9 +112,9 @@ export function lerPgn(texto: string): PartidaPgn {
     throw new Error('Cole um PGN para importar.');
   }
 
-  const chess = new Chess();
+  let chess: Chess;
   try {
-    chess.loadPgn(limpo);
+    chess = carregarPgn(limpo);
   } catch {
     throw new Error('PGN inválido — verifique se os lances estão corretos.');
   }

@@ -1,4 +1,4 @@
-import { classificarLance, paraCp, winPct, type LanceAnalisado } from './analysis';
+import { classificarLance, winPct, type LanceAnalisado } from './analysis';
 import { lanceUci } from './puzzles';
 
 // Regras da revisão de erros dentro da partida: julgar a nova tentativa do jogador
@@ -8,23 +8,23 @@ import { lanceUci } from './puzzles';
 export type Julgamento = 'melhor' | 'bom' | 'fraco' | 'ruim';
 
 /**
- * Julga uma tentativa na posição do erro. `depois` é a avaliação do motor após o
- * lance tentado, na perspectiva do ADVERSÁRIO (é a vez dele). `melhorBrancas` é a
- * nota do melhor lance; passe a mais aprofundada que houver.
+ * Julga uma tentativa na posição do erro, comparando a nota dela com a do melhor lance
+ * (ambas em cp, perspectiva das brancas). Passe em `melhorBrancas` uma nota calculada
+ * com o mesmo tempo da tentativa; sem ela, vale a da análise da partida.
  */
 export function julgarTentativa(
   erro: LanceAnalisado,
   uci: string,
-  depois: { cp?: number; mate?: number },
+  tentativaBrancas: number,
   melhorBrancas: number = erro.avalAntesBrancas,
-): { julgamento: Julgamento; avalBrancas: number } {
-  const real = -paraCp(depois.cp, depois.mate);
-  const avalBrancas = erro.cor === 'white' ? real : -real;
-  if (uci === erro.melhorUci) return { julgamento: 'melhor', avalBrancas };
-  const melhor = erro.cor === 'white' ? melhorBrancas : -melhorBrancas;
+): Julgamento {
+  if (uci === erro.melhorUci) return 'melhor';
+  const sinal = erro.cor === 'white' ? 1 : -1;
+  const real = sinal * tentativaBrancas;
+  const melhor = sinal * melhorBrancas;
   const classe = classificarLance(Math.max(0, melhor - real), winPct(melhor) - winPct(real));
-  if (classe === 'erro' || classe === 'errograve') return { julgamento: 'ruim', avalBrancas };
-  return { julgamento: classe === 'impreciso' ? 'fraco' : 'bom', avalBrancas };
+  if (classe === 'erro' || classe === 'errograve') return 'ruim';
+  return classe === 'impreciso' ? 'fraco' : 'bom';
 }
 
 /** Quem está melhor, em palavras (avaliação em cp, perspectiva das brancas). */

@@ -6,6 +6,8 @@ import { Chess } from './chess';
 export type LadoPartida = 'white' | 'black';
 
 export type PartidaSalva = {
+  /** Identifica a partida no histórico (instante em que começou). */
+  id: number;
   /** Lances em SAN inglês, desde a posição inicial. */
   sans: string[];
   /** Lado do jogador NESTA partida (a preferência das Configurações pode mudar). */
@@ -32,7 +34,9 @@ export function carregarPartida(): (PartidaSalva & { chess: Chess }) | null {
     if (p.lado !== 'white' && p.lado !== 'black') return null;
     const chess = new Chess();
     for (const s of p.sans) chess.move(s); // lança se algum lance for inválido
-    return { sans: p.sans, lado: p.lado, registrada: !!p.registrada, chess };
+    // Partidas guardadas por versões antigas não tinham id.
+    const id = typeof p.id === 'number' ? p.id : Date.now();
+    return { id, sans: p.sans, lado: p.lado, registrada: !!p.registrada, chess };
   } catch {
     return null;
   }

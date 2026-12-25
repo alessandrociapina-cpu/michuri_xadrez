@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Chess } from './chess';
 import { BuscaCancelada, Engine } from './engine';
 
 // Imita o comportamento medido na build real do Stockfish: um "go" enviado
@@ -10,6 +11,7 @@ class WorkerFalso {
   static goSobreposto = 0;
   /** Linhas "info" que o motor emite antes do próximo "bestmove". */
   static infos: string[] = [];
+  static enviados: string[] = [];
   private fen = '';
   private timer?: ReturnType<typeof setTimeout>;
   private devendo = 0;
@@ -24,6 +26,7 @@ class WorkerFalso {
     for (let i = 0; i < n; i++) this.diz(`bestmove ${this.fen}`);
   };
   postMessage(m: string) {
+    WorkerFalso.enviados.push(m);
     setTimeout(() => {
       if (m === 'uci') this.diz('uciok');
       else if (m === 'isready') this.diz('readyok');
@@ -39,7 +42,8 @@ class WorkerFalso {
           clearTimeout(this.timer);
         }
         this.devendo++;
-        const ms = m.startsWith('go movetime') ? Number(m.split(' ')[2]) : 60_000;
+        const [, modo, n] = m.split(' ');
+        const ms = modo === 'movetime' ? Number(n) : modo === 'depth' ? 1 : 60_000;
         this.timer = setTimeout(this.termina, ms);
       }
     }, 0);
@@ -50,6 +54,7 @@ class WorkerFalso {
 beforeEach(() => {
   WorkerFalso.goSobreposto = 0;
   WorkerFalso.infos = [];
+  WorkerFalso.enviados = [];
   vi.stubGlobal('Worker', WorkerFalso);
 });
 
@@ -84,6 +89,26 @@ describe('Engine', () => {
     WorkerFalso.infos.push('info depth 14 score mate 1 nodes 9 pv e2e4');
     const m = await new Engine().analyze('e2e4', 10);
     expect([m.mate, m.pv]).toEqual([1, ['e2e4']]);
+  });
+
+  it('no nível Iniciante joga raso e, às vezes, um lance legal ao acaso', async () => {
+    const e = new Engine();
+    e.setNivel('iniciante');
+    const fen = new Chess().fen();
+    const sorte = vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    await e.bestMove(fen);
+    expect(WorkerFalso.enviados).toContain('go depth 1');
+    WorkerFalso.enviados = [];
+    sorte.mockReturnValue(0.1);
+    const uci = await e.bestMove(fen);
+    expect(WorkerFalso.enviados.filter((m) => m.startsWith('go'))).toEqual([]);
+    expect(new Chess().moves({ verbose: true }).map((m) => m.from + m.to)).toContain(uci);
+    // Os outros níveis nunca se distraem.
+    sorte.mockReturnValue(0);
+    e.setNivel('basico');
+    await e.bestMove(fen);
+    expect(WorkerFalso.enviados).toContain('go movetime 300');
+    sorte.mockRestore();
   });
 
   it('um pedido novo cancela o anterior e recebe a resposta certa', async () => {

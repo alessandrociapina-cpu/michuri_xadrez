@@ -1,0 +1,59 @@
+.hist-corpo {
+  gap: 10px;
+}
+.hist-vazio {
+  line-height: 1.6;
+  color: var(--muted);
+}
+.hist-placar {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 14px;
+  color: var(--gold);
+}
+.hist-dica {
+  margin: 0;
+}
+.hist-lista {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hist-item {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  padding: 11px 14px;
+  text-align: left;
+  cursor: pointer;
+  background: var(--ink-3);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--muted);
+  border-radius: 8px;
+}
+.hist-item:hover {
+  border-color: var(--gold);
+}
+.hist-item.r-vitoria {
+  border-left-color: var(--green);
+}
+.hist-item.r-derrota {
+  border-left-color: var(--rust);
+}
+.hist-item.r-empate {
+  border-left-color: var(--amber);
+}
+.hist-res {
+  font-weight: 600;
+}
+.hist-quando {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  color: var(--muted);
+}
+.hist-det {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  color: var(--muted);
+}

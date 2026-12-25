@@ -4,10 +4,11 @@ import type { DrawShape } from 'chessground/draw';
 import { Board } from '../../components/Board';
 import { Chess } from '../../core/chess';
 import { Engine, type LiveInfo } from '../../core/engine';
-import { gerarPgn, lerPgn } from '../../core/pgn';
+import { gerarPgn, lerPgn, NOME_USUARIO } from '../../core/pgn';
 import {
   analisarPartida,
   miadosDe,
+  pontosDoGrafico,
   ROTULO_CLASSE,
   SIMBOLO_CLASSE,
   type Classe,
@@ -29,6 +30,8 @@ import {
   type Puzzle,
 } from '../../core/puzzles';
 import { registrarAnalise } from '../../core/progresso';
+import { anotarPrecisao } from '../../core/historico';
+import { Icone } from '../../components/Icone';
 import { PARTIDAS_FAMOSAS, type JogoFamoso } from './famousGames';
 import { RevisaoErros } from './RevisaoErros';
 import './Analise.css';
@@ -45,9 +48,6 @@ type Orientacao = 'white' | 'black';
 
 /** Partida enviada pela aba Jogar. `n` distingue reenvios do MESMO PGN. */
 export type PgnEnviado = { pgn: string; n: number };
-
-/** Nome com que a aba Jogar assina o usuário no PGN. */
-const NOME_USUARIO = 'Você';
 
 /** De que lado o usuário jogou, pelos cabeçalhos do PGN (undefined = não sabemos). */
 function ladoDoUsuario(cabecalhos: Record<string, string>): Orientacao | undefined {
@@ -165,6 +165,7 @@ export function Analise({
       setRelatorio(null);
       setJogo(opcoes.jogo ?? null);
       setVoce(lado);
+      setOrient(lado ?? 'white'); // as peças do usuário ficam embaixo, como na partida
       setLadoErros(lado ?? 'ambos');
       setRevisando(false);
       setAviso(undefined);
@@ -457,7 +458,10 @@ export function Analise({
         setRelatorio(rel);
         setPly(0);
         // Partida do próprio usuário: os erros DELE já ficam em "Meus erros".
-        if (voce) onErrosPuzzles(gerarPuzzlesDeErros(rel, voce, voce));
+        if (voce) {
+          onErrosPuzzles(gerarPuzzlesDeErros(rel, voce, voce));
+          anotarPrecisao(sans, voce, rel.precisao[voce]);
+        }
         registrarAnalise(voce ? rel.precisao[voce] : Math.max(rel.precisao.white, rel.precisao.black));
       }
     } catch (e) {
@@ -569,42 +573,46 @@ export function Analise({
         </div>
 
         <div className="ana-controles">
-          <button className="navbtn-q" onClick={() => irPara(0, false)} disabled={ply === 0} title="Início">
-            ⏮
+          <button className="navbtn-q" onClick={() => irPara(0, false)} disabled={ply === 0} title="Início" aria-label="Início">
+            <Icone nome="inicio" />
           </button>
-          <button className="navbtn-q" onClick={() => irPara(ply - 1, false)} disabled={ply === 0} title="Anterior">
-            ◀
+          <button className="navbtn-q" onClick={() => irPara(ply - 1, false)} disabled={ply === 0} title="Lance anterior" aria-label="Lance anterior">
+            <Icone nome="anterior" />
           </button>
           <button
             className="navbtn-q play"
             onClick={() => setTocando((t) => !t)}
             disabled={!temPartida || ply >= sans.length}
-            title={tocando ? 'Pausar' : 'Reproduzir'}
+            title={tocando ? 'Pausar' : 'Assistir à partida'}
+            aria-label={tocando ? 'Pausar' : 'Assistir à partida'}
           >
-            {tocando ? '⏸' : '▶'}
+            <Icone nome={tocando ? 'pausar' : 'assistir'} />
           </button>
           <button
             className="navbtn-q"
             onClick={() => irPara(ply + 1)}
             disabled={ply >= sans.length}
-            title="Próximo"
+            title="Próximo lance"
+            aria-label="Próximo lance"
           >
-            ▶
+            <Icone nome="proximo" />
           </button>
           <button
             className="navbtn-q"
             onClick={() => irPara(sans.length, false)}
             disabled={ply >= sans.length}
             title="Fim"
+            aria-label="Fim"
           >
-            ⏭
+            <Icone nome="fim" />
           </button>
           <button
             className="navbtn-q"
             onClick={() => setOrient((o) => (o === 'white' ? 'black' : 'white'))}
             title="Girar tabuleiro"
+            aria-label="Girar tabuleiro"
           >
-            ⇅
+            <Icone nome="girar" />
           </button>
         </div>
 
@@ -635,7 +643,10 @@ export function Analise({
         {jogo && ply === 0 && (
           <div className="ana-nota-hist intro">
             <p>{jogo.resumo}</p>
-            <span className="nota-dica">Use ▶ ou as setas para avançar lance a lance.</span>
+            <span className="nota-dica">
+              Avance lance a lance com <Icone nome="proximo" /> ou toque em{' '}
+              <Icone nome="assistir" /> para assistir.
+            </span>
           </div>
         )}
       </div>
@@ -723,7 +734,7 @@ export function Analise({
             >
               {(Object.keys(MOVETIME) as Profundidade[]).map((p) => (
                 <option key={p} value={p}>
-                  {ROTULO_PROF[p]} · {MOVETIME[p]} ms/lance
+                  {ROTULO_PROF[p]} · {(MOVETIME[p] / 1000).toLocaleString('pt-BR')} s
                 </option>
               ))}
             </select>
@@ -838,10 +849,10 @@ export function Analise({
               </span>
               <div className="erro-nav">
                 <button className="btn mini" onClick={() => irParaErro(-1)} title="Erro anterior">
-                  ◀ erro
+                  <Icone nome="anterior" /> erro
                 </button>
                 <button className="btn mini" onClick={() => irParaErro(1)} title="Próximo erro">
-                  erro ▶
+                  erro <Icone nome="proximo" />
                 </button>
               </div>
             </div>
@@ -1223,16 +1234,10 @@ function GraficoVantagem({
   const n = lances.length;
   const W = Math.max(1, n);
   const H = 100;
-  const wp = (cp: number) => {
-    const v = 2 / (1 + Math.exp(-0.00368208 * cp)) - 1;
-    return 50 + 50 * v; // 0 (pretas ganhando) .. 100 (brancas ganhando)
-  };
-  let d = `M 0 ${H}`;
-  lances.forEach((l, i) => {
-    const y = H - wp(l.avalDepoisBrancas);
-    d += ` L ${i + 0.5} ${y.toFixed(2)}`;
-  });
-  d += ` L ${W} ${H} Z`;
+  // A área sobe e desce na vertical nas pontas: a curva começa já na avaliação da
+  // posição inicial e termina na final, sem uma queda que não existiu.
+  const curva = pontosDoGrafico(lances).map((y, x) => `L ${x} ${(H - y).toFixed(2)}`);
+  const d = `M 0 ${H} ${curva.join(' ')} L ${W} ${H} Z`;
   const markerX = Math.max(0, Math.min(W, ply));
   const onClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();

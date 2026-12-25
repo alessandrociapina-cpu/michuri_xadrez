@@ -1,5 +1,8 @@
 import { Chess } from './chess';
 
+/** Nome com que o app assina o usuário nos PGNs das partidas dele. */
+export const NOME_USUARIO = 'Você';
+
 // Exportação e importação de partidas em PGN. O chess.js é a fonte da verdade:
 // ele gera o PGN (com cabeçalhos) e também o interpreta de volta para uma lista
 // de lances em SAN, que é o formato que os dois módulos consomem.
@@ -13,10 +16,19 @@ export type PartidaPgn = {
   cabecalhos: CabecalhosPgn;
 };
 
-function dataPgnHoje(): string {
-  const d = new Date();
+function dataPgn(quando = Date.now()): string {
+  const d = new Date(quando);
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())}`;
+}
+
+/** PGN de uma partida do usuário contra o motor, com cada lado identificado. */
+export function pgnDoUsuario(sans: string[], lado: 'white' | 'black', quando?: number): string {
+  return gerarPgn(sans, {
+    Date: dataPgn(quando),
+    White: lado === 'white' ? NOME_USUARIO : 'Michuri',
+    Black: lado === 'white' ? 'Michuri' : NOME_USUARIO,
+  });
 }
 
 /**
@@ -36,7 +48,7 @@ export function gerarPgn(sans: string[], cabecalhos: CabecalhosPgn = {}): string
   const padrao: CabecalhosPgn = {
     Event: 'Xadrez do Michuri',
     Site: 'Xadrez do Michuri (PWA)',
-    Date: dataPgnHoje(),
+    Date: dataPgn(),
     Round: '-',
     White: 'Brancas',
     Black: 'Pretas',

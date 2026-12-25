@@ -3,6 +3,7 @@ import type { Key } from 'chessground/types';
 import type { DrawShape } from 'chessground/draw';
 import { Board } from '../../components/Board';
 import { EvalBarra, formatAval, sinalAval } from '../../components/EvalBar';
+import { Icone } from '../../components/Icone';
 import { Chess, destinosLegais } from '../../core/chess';
 import type { Engine } from '../../core/engine';
 import { ROTULO_CLASSE, paraCp, type LanceAnalisado } from '../../core/analysis';
@@ -23,8 +24,9 @@ import './RevisaoErros.css';
 // aconteceu, deixa o jogador tentar de novo (qualquer lance bom vale, não só o do
 // motor) e depois mostra a continuação do melhor lance e a do lance jogado.
 
-const TEMPO_AVALIACAO = 800; // ms de cálculo para julgar uma tentativa
-const TEMPO_LINHA = 1200; // ms para aprofundar cada linha, enquanto o jogador pensa
+// ms de cálculo por posição. O melhor lance e a tentativa recebem o MESMO tempo: a nota
+// da análise rápida é otimista demais e reprovaria lances bons, sobretudo num celular lento.
+const TEMPO_CALCULO = 1000;
 const TEMPO_QUADRO = 950; // ms por lance ao mostrar uma linha no tabuleiro
 
 type Cor = 'white' | 'black';
@@ -104,33 +106,41 @@ export function RevisaoErros({
     };
   }, [erro, aprofundada]);
 
+  // Calcula uma posição com vez do ADVERSÁRIO (depois de um lance do jogador).
+  const calcular = useCallback(
+    async (fen: string): Promise<{ pv: string[]; avalBrancas?: number }> => {
+      if (new Chess(fen).isGameOver()) return { pv: [] };
+      const r = await obterMotor().analyze(fen, TEMPO_CALCULO);
+      const doAdversario = paraCp(r.cp, r.mate);
+      return { pv: r.pv, avalBrancas: fen.split(' ')[1] === 'w' ? doAdversario : -doAdversario };
+    },
+    [obterMotor],
+  );
+  const fenDoMelhor = useMemo(
+    () => (erro ? lanceUci(erro.fenAntes, erro.melhorUci!)?.fen : undefined),
+    [erro],
+  );
+
   // Enquanto o jogador pensa, o motor aprofunda as duas linhas — a análise rápida
-  // costuma dar continuações curtas demais para mostrar POR QUE foi erro. Uma
-  // tentativa do jogador tem prioridade: ela cancela este cálculo, que recomeça depois.
+  // costuma dar continuações curtas demais para mostrar POR QUE foi erro. A do melhor
+  // lance vem primeiro: é a referência para julgar as tentativas. Uma tentativa tem
+  // prioridade: ela cancela este cálculo, que recomeça depois.
   useEffect(() => {
-    if (!erro || fase === 'avaliando') return;
-    const linha: Linha | null = !aprofundada.jogada ? 'jogada' : !aprofundada.melhor ? 'melhor' : null;
+    if (!erro || !fenDoMelhor || fase === 'avaliando') return;
+    const linha: Linha | null = !aprofundada.melhor ? 'melhor' : !aprofundada.jogada ? 'jogada' : null;
     if (!linha) return;
-    const fen = linha === 'jogada' ? erro.fenDepois : lanceUci(erro.fenAntes, erro.melhorUci!)?.fen;
     let vale = true;
-    const guardar = (pv: string[], avalBrancas?: number) => {
-      if (vale) setAprofundada((a) => ({ ...a, [linha]: { pv, avalBrancas } }));
-    };
-    if (!fen || new Chess(fen).isGameOver()) guardar([]);
-    else
-      obterMotor()
-        .analyze(fen, TEMPO_LINHA)
-        .then((r) => {
-          const doAdversario = paraCp(r.cp, r.mate); // é a vez dele depois do lance
-          guardar(r.pv, erro.cor === 'white' ? -doAdversario : doAdversario);
-        })
-        .catch(() => {
-          /* cancelado ou motor indisponível: ficam as linhas da análise */
-        });
+    calcular(linha === 'melhor' ? fenDoMelhor : erro.fenDepois)
+      .then((r) => {
+        if (vale) setAprofundada((a) => ({ ...a, [linha]: r }));
+      })
+      .catch(() => {
+        /* cancelado ou motor indisponível: ficam as linhas da análise */
+      });
     return () => {
       vale = false;
     };
-  }, [erro, fase, aprofundada, obterMotor]);
+  }, [erro, fenDoMelhor, fase, aprofundada, calcular]);
 
   // Vai para o erro `n` da fila, com tudo zerado.
   const irParaErro = useCallback((n: number) => {
@@ -210,14 +220,18 @@ export function RevisaoErros({
       setDica(false);
       setMsg(null);
       try {
-        const r = m.fim ? { cp: 0 } : await obterMotor().analyze(m.fen, TEMPO_AVALIACAO);
+        let referencia = aprofundada.melhor;
+        if (!referencia && fenDoMelhor) {
+          // Tentou antes de a referência ficar pronta: calcula-a agora.
+          referencia = await calcular(fenDoMelhor);
+          if (meu !== pedidoRef.current) return;
+          const melhor = referencia;
+          setAprofundada((a) => ({ ...a, melhor }));
+        }
+        const r = await calcular(m.fen);
         if (meu !== pedidoRef.current) return;
-        const { julgamento, avalBrancas } = julgarTentativa(
-          erro,
-          uci,
-          r,
-          aprofundada.melhor?.avalBrancas,
-        );
+        const avalBrancas = r.avalBrancas ?? 0; // sem nota = empate (o mate já foi tratado)
+        const julgamento = julgarTentativa(erro, uci, avalBrancas, referencia?.avalBrancas);
         const aval = formatAval(avalBrancas);
         if (julgamento === 'bom' || julgamento === 'melhor') {
           resolver(
@@ -238,7 +252,7 @@ export function RevisaoErros({
         setSync((s) => s + 1);
       }
     },
-    [erro, fase, aprofundada, obterMotor, resolver, recusar],
+    [erro, fase, aprofundada, fenDoMelhor, calcular, resolver, recusar],
   );
 
   const revelar = useCallback(() => {
@@ -379,7 +393,7 @@ export function RevisaoErros({
             disabled={fase === 'avaliando' || (demo ? demo.k === 0 : recuo >= erro.ply)}
             aria-label="Voltar um lance"
           >
-            ◀
+            <Icone nome="anterior" />
           </button>
           <span className="rev-onde">
             {demo
@@ -398,7 +412,7 @@ export function RevisaoErros({
             disabled={fase === 'avaliando' || (demo ? demo.k >= totalDemo - 1 : recuo === 0)}
             aria-label="Avançar um lance"
           >
-            ▶
+            <Icone nome="proximo" />
           </button>
         </div>
       </div>

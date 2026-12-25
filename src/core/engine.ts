@@ -2,7 +2,9 @@
 // e conversando via protocolo UCI. Os arquivos são auto-hospedados em /engine/
 // (ver CLAUDE.md): nada de CDN, para não depender de rede nem de COOP/COEP.
 
-export type Nivel = 'basico' | 'intermediario' | 'profissional';
+import { Chess } from './chess';
+
+export type Nivel = 'iniciante' | 'basico' | 'intermediario' | 'profissional';
 
 /** Atualização da análise contínua (ao vivo). Score na perspectiva da vez. */
 export type LiveInfo = {
@@ -23,16 +25,39 @@ type ConfigNivel = {
    */
   skill: number;
   /** Elo aproximado correspondente, só para exibir ao usuário. */
-  eloAprox: number;
+  eloAprox?: number;
   /** Tempo de cálculo por lance, em ms. */
   movetimeMs: number;
+  /** Limita quantos lances o motor olha à frente (em vez do tempo). */
+  profundidade?: number;
+  /** Fração dos lances jogados ao acaso, como quem se distrai (0 a 1). */
+  distracao?: number;
 };
 
 export const NIVEIS: Record<Nivel, ConfigNivel> = {
+  // Nem Skill 0 é fácil para quem começa. Medido em 46 partidas contra um jogador
+  // simulado que só enxerga capturas de um lance e se distrai em 1 a cada 5: este
+  // ajuste faz 50% dos pontos; o Básico ganhou todas.
+  iniciante: { rotulo: 'Iniciante', skill: 0, movetimeMs: 300, profundidade: 1, distracao: 0.25 },
   basico: { rotulo: 'Básico', skill: 3, eloAprox: 1350, movetimeMs: 300 },
   intermediario: { rotulo: 'Intermediário', skill: 11, eloAprox: 1900, movetimeMs: 700 },
   profissional: { rotulo: 'Profissional', skill: 20, eloAprox: 2700, movetimeMs: 2000 },
 };
+
+/** Explica o nível em palavras, para a tela de jogo e as Configurações. */
+export function descricaoNivel(n: Nivel): string {
+  const c = NIVEIS[n];
+  if (c.distracao) return 'para quem está começando: se distrai e deixa peças soltas';
+  const forca = c.skill >= 20 ? 'força máxima' : `Elo ≈ ${c.eloAprox}`;
+  return `${forca} · habilidade ${c.skill}/20 · ${c.movetimeMs} ms por lance`;
+}
+
+/** Um lance legal qualquer, em UCI. */
+function lanceAoAcaso(fen: string): string | undefined {
+  const lances = new Chess(fen).moves({ verbose: true });
+  const m = lances[Math.floor(Math.random() * lances.length)];
+  return m && m.from + m.to + (m.promotion ?? '');
+}
 
 function suportaWasm(): boolean {
   try {
@@ -57,6 +82,8 @@ export class Engine {
   private w: Worker;
   private movetime = 700;
   private skill = 11;
+  private profundidade?: number;
+  private distracao = 0;
 
   /** Resolve quando o motor terminou o handshake UCI e está pronto. */
   readonly pronto: Promise<void>;
@@ -200,6 +227,8 @@ export class Engine {
     const c = NIVEIS[n];
     this.movetime = c.movetimeMs;
     this.skill = c.skill;
+    this.profundidade = c.profundidade;
+    this.distracao = c.distracao ?? 0;
     // Esta build usa "Skill Level" (0–20) para regular a força.
     this.send(`setoption name Skill Level value ${c.skill}`);
   }
@@ -210,7 +239,11 @@ export class Engine {
    */
   async bestMove(fen: string): Promise<string> {
     await this.reservarBusca();
-    return this.go(fen, this.movetime);
+    if (Math.random() < this.distracao) {
+      const uci = lanceAoAcaso(fen);
+      if (uci) return uci;
+    }
+    return this.go(fen, this.movetime, this.profundidade);
   }
 
   /**
@@ -314,7 +347,7 @@ export class Engine {
     });
   }
 
-  private go(fen: string, movetimeMs: number): Promise<string> {
+  private go(fen: string, movetimeMs: number, profundidade?: number): Promise<string> {
     return new Promise<string>((res, rej) => {
       // Watchdog: se o motor não responder em tempo hábil (ex.: worker travado
       // ou .wasm que não carregou), rejeitamos em vez de deixar a UI "pensando"
@@ -346,7 +379,7 @@ export class Engine {
       this.rejeitaLance = envolverErro;
       this.buscando = true;
       this.send(`position fen ${fen}`);
-      this.send(`go movetime ${movetimeMs}`);
+      this.send(profundidade ? `go depth ${profundidade}` : `go movetime ${movetimeMs}`);
     });
   }
 

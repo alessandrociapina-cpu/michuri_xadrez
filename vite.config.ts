@@ -30,9 +30,11 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [
-        'favicon.svg',
-        'icons/icon-192.png',
-        'icons/icon-512.png',
+        'icons/michuri-64.png',
+        'icons/michuri-180.png',
+        'icons/michuri-192.png',
+        'icons/michuri-512.png',
+        'icons/michuri-mascara-512.png',
         // Arquivos do motor: precisam estar em cache para o app abrir offline
         // sem rebaixar o engine a cada visita.
         'engine/stockfish.js',
@@ -43,7 +45,7 @@ export default defineConfig({
         name: 'Xadrez do Michuri',
         short_name: 'Michuri',
         description:
-          'Jogue contra o motor em três níveis e estude aberturas clássicas e gambitos, lance a lance, em português.',
+          'Jogue contra o motor em quatro níveis e estude aberturas clássicas e gambitos, lance a lance, em português.',
         lang: 'pt-BR',
         theme_color: '#16130E',
         background_color: '#16130E',
@@ -52,19 +54,21 @@ export default defineConfig({
         // Em subpasta, escopo e start_url precisam apontar para o base.
         scope: base,
         start_url: base,
+        // Ao trocar a imagem, troque também o NOME do arquivo: é pelo endereço novo
+        // que o Android percebe que o ícone do app instalado mudou.
         icons: [
           {
-            src: 'icons/icon-192.png',
+            src: 'icons/michuri-192.png',
             sizes: '192x192',
             type: 'image/png',
           },
           {
-            src: 'icons/icon-512.png',
+            src: 'icons/michuri-512.png',
             sizes: '512x512',
             type: 'image/png',
           },
           {
-            src: 'icons/icon-512.png',
+            src: 'icons/michuri-mascara-512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',

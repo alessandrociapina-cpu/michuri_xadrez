@@ -95,6 +95,21 @@
   cursor: pointer;
   transition: 0.15s;
 }
+.navbtn-q {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+}
+.erro-nav .btn {
+  white-space: nowrap;
+}
+.nota-dica .icone,
+.erro-nav .icone {
+  width: 15px;
+  height: 15px;
+  vertical-align: -3px;
+}
 .navbtn-q:hover:not(:disabled) {
   border-color: var(--gold);
   color: var(--gold);

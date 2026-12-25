@@ -1,4 +1,4 @@
-import { NIVEIS, type Nivel } from '../core/engine';
+import { NIVEIS, descricaoNivel, type Nivel } from '../core/engine';
 import {
   useSettings,
   setSettings,
@@ -10,6 +10,8 @@ import {
 } from '../core/settings';
 import { tocarMovimento } from '../core/somPecas';
 import './Configuracoes.css';
+
+const maiuscula = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 // Hub de Configurações (abre num modal pelo botão ⚙ do cabeçalho). Reúne as
 // opções de jogo (nível, lado) e de aparência/som, que antes ficavam espalhadas.
@@ -43,6 +45,7 @@ export function Configuracoes({ onFechar }: { onFechar: () => void }) {
                 </option>
               ))}
             </select>
+            <p className="cfg-hint">{maiuscula(descricaoNivel(s.nivel))}.</p>
             <label className="lbl" htmlFor="cfg-lado" style={{ marginTop: 12 }}>
               Você joga de
             </label>

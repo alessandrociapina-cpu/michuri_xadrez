@@ -3,8 +3,9 @@
 App de xadrez **PWA** (instalável e offline) com quatro módulos construídos sobre uma
 base comum, em **português do Brasil**:
 
-1. **Jogar contra o motor** — três níveis de dificuldade (básico / intermediário /
-   profissional), calibrados por Elo e tempo de cálculo.
+1. **Jogar contra o motor** — quatro níveis de dificuldade (iniciante / básico / intermediário /
+   profissional), calibrados por Elo e tempo de cálculo. As partidas ficam num
+   **histórico** no aparelho e podem ser reabertas na análise.
 2. **Estudar aberturas e gambitos** — árvore anotada com a *ideia* e a *consequência*
    de cada lance, mais um **modo treino** em que você joga a teoria no tabuleiro e o
    motor avalia os seus desvios.
@@ -43,6 +44,7 @@ src/
     engine.ts         # wrapper do Stockfish + mapeamento dos níveis + análise
     notation.ts       # SAN inglês -> figurinas PT-BR (R/D/T/B/C)
     analysis.ts       # análise da partida inteira e classificação dos lances
+    historico.ts      # histórico das partidas jogadas (localStorage)
     revisao.ts        # regras da revisão de erros (julgar tentativa, montar linhas)
     openingDetect.ts  # ponte: reconhece a abertura jogada na partida
   components/

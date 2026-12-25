@@ -321,3 +321,12 @@ export const SIMBOLO_CLASSE: Record<Classe, string> = {
   erro: '?',
   errograve: '??',
 };
+
+/**
+ * Altura do gráfico de vantagem (0 = pretas ganhando, 100 = brancas ganhando) em cada
+ * ponto da partida: o índice 0 é a posição inicial e o índice k, depois do k-ésimo lance.
+ */
+export function pontosDoGrafico(lances: LanceAnalisado[]): number[] {
+  if (lances.length === 0) return [];
+  return [lances[0].avalAntesBrancas, ...lances.map((l) => l.avalDepoisBrancas)].map(winPct);
+}

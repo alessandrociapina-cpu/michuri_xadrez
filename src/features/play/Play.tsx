@@ -17,7 +17,7 @@ import {
   ultimoLance,
   type Move,
 } from '../../core/chess';
-import { Engine, NIVEIS, type Nivel, type LiveInfo } from '../../core/engine';
+import { Engine, NIVEIS, descricaoNivel, type LiveInfo } from '../../core/engine';
 import { useSettings } from '../../core/settings';
 import {
   carregarPartida,
@@ -27,12 +27,25 @@ import {
   type LadoPartida,
 } from '../../core/partida';
 import { registrarPartida } from '../../core/progresso';
+import {
+  estaNoHistorico,
+  guardarNoHistorico,
+  resultadoPara,
+  useHistorico,
+  type PartidaJogada,
+} from '../../core/historico';
 import { sanParaPtBr } from '../../core/notation';
 import { detectarAbertura } from '../../core/openingDetect';
-import { gerarPgn } from '../../core/pgn';
+import { pgnDoUsuario } from '../../core/pgn';
+import { Historico } from './Historico';
 import './Play.css';
 
 type ProfViva = 'd14' | 'd18' | 'inf';
+
+/** Uma partida abandonada só entra no histórico se tiver ao menos estes lances seus. */
+const MIN_LANCES_HISTORICO = 5;
+/** Tempo mínimo de resposta: os níveis fáceis calculam rápido demais para o olho. */
+const PAUSA_MIN = 400;
 
 // Visão já processada da análise ao vivo: a avaliação é guardada na perspectiva
 // das BRANCAS (estável entre os lances) junto do FEN a que se refere, para a
@@ -58,6 +71,7 @@ export function Play({
   const chessRef = useRef<Chess>(salva?.chess ?? new Chess());
   const engineRef = useRef<Engine | null>(null);
   const fimRegistradoRef = useRef(salva?.registrada ?? false); // 1 registro de progresso por partida
+  const idRef = useRef(salva?.id ?? Date.now()); // identifica a partida no histórico
   const pedidoRef = useRef(0); // identifica o último pedido de lance ao motor
 
   // Lado do jogador NESTA partida: fica fixo até a próxima, mesmo que a
@@ -74,6 +88,8 @@ export function Play({
   const [promo, setPromo] = useState<PromocaoPendente | null>(null);
   const [erroMotor, setErroMotor] = useState<string | undefined>();
   const [copiado, setCopiado] = useState(false);
+  const [historicoAberto, setHistoricoAberto] = useState(false);
+  const totalHistorico = useHistorico().length;
 
   // --- Análise ao vivo (motor SEPARADO, em força máxima) ---
   const anEngineRef = useRef<Engine | null>(null);
@@ -94,6 +110,10 @@ export function Play({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // O nível de agora, para guardar no histórico sem refazer os callbacks.
+  const nivelRef = useRef(nivel);
+  nivelRef.current = nivel;
 
   // Sempre que o nível muda, reconfigura o motor.
   useEffect(() => {
@@ -158,6 +178,18 @@ export function Play({
     });
   }, []);
 
+  const guardarPartida = useCallback(() => {
+    const chess = chessRef.current;
+    guardarNoHistorico({
+      id: idRef.current,
+      quando: Date.now(),
+      sans: chess.history(),
+      lado,
+      nivel: nivelRef.current,
+      resultado: resultadoPara(chess, lado),
+    });
+  }, [lado]);
+
   const sincronizar = useCallback(() => {
     const chess = chessRef.current;
     setFen(chess.fen());
@@ -169,8 +201,14 @@ export function Play({
       fimRegistradoRef.current = true;
       registrarPartida(fim.vencedor === lado);
     }
-    salvarPartida({ sans: chess.history(), lado, registrada: fimRegistradoRef.current });
-  }, [lado]);
+    if (fim.acabou) guardarPartida();
+    salvarPartida({
+      id: idRef.current,
+      sans: chess.history(),
+      lado,
+      registrada: fimRegistradoRef.current,
+    });
+  }, [lado, guardarPartida]);
 
   // Pede ao motor o lance da vez e aplica.
   const jogarMotor = useCallback(async () => {
@@ -181,7 +219,10 @@ export function Play({
     setPensando(true);
     setErroMotor(undefined);
     try {
-      const uci = await eng.bestMove(chess.fen());
+      const [uci] = await Promise.all([
+        eng.bestMove(chess.fen()),
+        new Promise((r) => setTimeout(r, PAUSA_MIN)),
+      ]);
       // A partida pode ter sido reiniciada enquanto o motor pensava.
       if (meu !== pedidoRef.current) return;
       const from = uci.slice(0, 2);
@@ -212,13 +253,21 @@ export function Play({
 
   // Inicia nova partida com as configurações atuais.
   const novaPartida = useCallback(() => {
+    // A partida que está saindo da mesa não se perde: vai para o histórico (se já
+    // tiver um corpo e ainda não estiver lá).
+    const velha = chessRef.current;
+    const jogados = lancesDoJogador(velha.history().length, lado);
+    if (!estaNoHistorico(idRef.current) && (velha.isGameOver() || jogados >= MIN_LANCES_HISTORICO)) {
+      guardarPartida();
+    }
     const chess = new Chess();
     chessRef.current = chess;
+    idRef.current = Date.now();
     fimRegistradoRef.current = false;
     pedidoRef.current++; // descarta a resposta de um cálculo da partida anterior
     engineRef.current?.setNivel(nivel);
     setLado(ladoPreferido);
-    salvarPartida({ sans: [], lado: ladoPreferido, registrada: false });
+    salvarPartida({ id: idRef.current, sans: [], lado: ladoPreferido, registrada: false });
     setFen(chess.fen());
     setSanHist([]);
     setFimMsg(undefined);
@@ -226,7 +275,7 @@ export function Play({
     setPensando(false);
     setErroMotor(undefined);
     setPartidaN((n) => n + 1);
-  }, [nivel, ladoPreferido]);
+  }, [nivel, lado, ladoPreferido, guardarPartida]);
 
   // Trocar o lado nas Configurações com o tabuleiro ainda sem lances seus vale já;
   // com a partida em andamento, só na próxima.
@@ -286,7 +335,7 @@ export function Play({
 
   // Copia o PGN da partida atual para a área de transferência.
   const copiarPgn = useCallback(async () => {
-    const pgn = gerarPgn(sanHist, { White: lado === 'white' ? 'Você' : 'Michuri', Black: lado === 'white' ? 'Michuri' : 'Você' });
+    const pgn = pgnDoUsuario(sanHist, lado);
     try {
       await navigator.clipboard.writeText(pgn);
       setCopiado(true);
@@ -298,9 +347,16 @@ export function Play({
 
   // Envia a partida atual para a aba de Análise.
   const analisarPartida = useCallback(() => {
-    const pgn = gerarPgn(sanHist, { White: lado === 'white' ? 'Você' : 'Michuri', Black: lado === 'white' ? 'Michuri' : 'Você' });
-    onAnalisar?.(pgn);
+    onAnalisar?.(pgnDoUsuario(sanHist, lado));
   }, [sanHist, lado, onAnalisar]);
+
+  const abrirDoHistorico = useCallback(
+    (p: PartidaJogada) => {
+      setHistoricoAberto(false);
+      onAnalisar?.(pgnDoUsuario(p.sans, p.lado, p.quando));
+    },
+    [onAnalisar],
+  );
 
   // Atalho de teclado: "n" para nova partida quando o módulo está ativo.
   useEffect(() => {
@@ -420,6 +476,13 @@ export function Play({
           </button>
         </div>
 
+        <button className="btn" onClick={() => setHistoricoAberto(true)}>
+          📜 Minhas partidas{totalHistorico > 0 && ` (${totalHistorico})`}
+        </button>
+        {historicoAberto && (
+          <Historico onAbrir={abrirDoHistorico} onFechar={() => setHistoricoAberto(false)} />
+        )}
+
         <div className="play-viva">
           <div className="play-viva-top">
             <label className="switch">
@@ -491,12 +554,6 @@ export function Play({
       </div>
     </div>
   );
-}
-
-function descricaoNivel(n: Nivel): string {
-  const c = NIVEIS[n];
-  const forca = c.skill >= 20 ? 'força máxima' : `Elo ≈ ${c.eloAprox}`;
-  return `${forca} · habilidade ${c.skill}/20 · ${c.movetimeMs} ms por lance.`;
 }
 
 // ---- Lista de lances (placar) em notação PT-BR ----

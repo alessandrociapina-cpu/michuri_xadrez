@@ -27,11 +27,9 @@ const ROTULO_DIF: Record<DificuldadePuzzle, string> = {
 export function Puzzles({
   ativo,
   errosPuzzles,
-  abrirErros,
 }: {
   ativo: boolean;
   errosPuzzles: Puzzle[];
-  abrirErros: number;
 }) {
   const [fonte, setFonte] = useState<Fonte>('lichess');
   const [dificuldade, setDificuldade] = useState<DificuldadePuzzle>('normal');
@@ -92,13 +90,8 @@ export function Puzzles({
     }
   }, [dificuldade, carregar]);
 
-  // Troca para a aba "Meus erros" quando solicitado de fora (botão na Análise).
-  useEffect(() => {
-    if (abrirErros > 0) {
-      setFonte('erro');
-      setIdxErro(0);
-    }
-  }, [abrirErros]);
+  // Chegaram erros de outra partida: volta ao primeiro da lista nova.
+  useEffect(() => setIdxErro(0), [errosPuzzles]);
 
   // Carrega o primeiro puzzle conforme a fonte.
   useEffect(() => {
@@ -107,7 +100,7 @@ export function Puzzles({
       if (!puzzle || puzzle.fonte !== 'lichess') void proximoLichess();
     } else {
       // Cancela qualquer busca do Lichess em andamento, para o resultado dela não
-      // sobrescrever o puzzle do erro carregado (bug do "Treinar meus erros").
+      // sobrescrever o puzzle do erro carregado.
       abortRef.current?.abort();
       setCarregando(false);
       setErroMsg(undefined);

@@ -1,6 +1,6 @@
 # Michuri Xadrez
 
-App de xadrez **PWA** (instalável e offline) com dois módulos construídos sobre uma
+App de xadrez **PWA** (instalável e offline) com quatro módulos construídos sobre uma
 base comum, em **português do Brasil**:
 
 1. **Jogar contra o motor** — três níveis de dificuldade (básico / intermediário /
@@ -8,6 +8,10 @@ base comum, em **português do Brasil**:
 2. **Estudar aberturas e gambitos** — árvore anotada com a *ideia* e a *consequência*
    de cada lance, mais um **modo treino** em que você joga a teoria no tabuleiro e o
    motor avalia os seus desvios.
+3. **Analisar partidas** — classifica cada lance e abre a **revisão dos erros** na
+   própria partida: para em cada erro, deixa tentar de novo (qualquer lance bom vale)
+   e mostra a continuação do melhor lance e a do lance jogado.
+4. **Puzzles** — do Lichess e dos seus próprios erros.
 
 ## Pilha técnica
 
@@ -38,6 +42,8 @@ src/
     chess.ts          # utilitários chess.js -> chessground (destinos, fim de jogo…)
     engine.ts         # wrapper do Stockfish + mapeamento dos níveis + análise
     notation.ts       # SAN inglês -> figurinas PT-BR (R/D/T/B/C)
+    analysis.ts       # análise da partida inteira e classificação dos lances
+    revisao.ts        # regras da revisão de erros (julgar tentativa, montar linhas)
     openingDetect.ts  # ponte: reconhece a abertura jogada na partida
   components/
     Board.tsx         # chessground ligado ao chess.js (COMPARTILHADO)

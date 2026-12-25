@@ -71,6 +71,8 @@ export class Engine {
   /** Última avaliação reportada pelo motor (perspectiva de quem tem a vez). */
   private ultimoCp?: number;
   private ultimoMate?: number;
+  /** Última variante (UCI) reportada na busca atual para cada primeiro lance. */
+  private pvPorLance = new Map<string, string[]>();
 
   /** Análise contínua (ao vivo): callback de atualização e estado. */
   private liveOnUpdate?: (u: LiveInfo) => void;
@@ -150,6 +152,17 @@ export class Engine {
         this.resolvePronto();
       } else if (line.startsWith('info') && line.includes('score')) {
         // Ex.: "info depth 12 ... score cp 34 ... pv e2e4 e7e5 ...".
+        const mPv = line.match(/ pv (.+)$/);
+        const pv = mPv ? mPv[1].trim().split(/\s+/) : [];
+        // Linhas "lowerbound"/"upperbound" são provisórias: a nota é só um limite.
+        // Só valem se ainda não houver nada melhor.
+        const provisoria = / (lower|upper)bound/.test(line);
+        // Quando o tempo acaba, a última variante costuma vir cortada em um ou dois
+        // lances: fica a completa que chegou antes (com mate, a curta é a correta).
+        const anterior = this.pvPorLance.get(pv[0])?.length ?? 0;
+        const cortada = pv.length < 6 && pv.length < anterior && !line.includes('score mate');
+        if (pv.length > 0 && !cortada) this.pvPorLance.set(pv[0], pv);
+        if (provisoria && (this.ultimoCp !== undefined || this.ultimoMate !== undefined)) return;
         const mCp = line.match(/score cp (-?\d+)/);
         const mMate = line.match(/score mate (-?\d+)/);
         if (mCp) {
@@ -160,14 +173,13 @@ export class Engine {
           this.ultimoCp = undefined;
         }
         // Na análise ao vivo, repassamos cada atualização (profundidade, score, pv).
-        if (this.aoVivo && this.liveOnUpdate && line.includes(' pv ')) {
+        if (this.aoVivo && this.liveOnUpdate && pv.length > 0) {
           const mDepth = line.match(/depth (\d+)/);
-          const mPv = line.match(/ pv (.+)$/);
           this.liveOnUpdate({
             depth: mDepth ? parseInt(mDepth[1], 10) : 0,
             cp: mCp ? parseInt(mCp[1], 10) : undefined,
             mate: mMate ? parseInt(mMate[1], 10) : undefined,
-            pv: mPv ? mPv[1].trim().split(/\s+/) : [],
+            pv,
           });
         }
       } else if (line.startsWith('bestmove')) {
@@ -204,17 +216,21 @@ export class Engine {
   /**
    * Avalia uma posição: devolve o melhor lance (UCI) e a avaliação. A pontuação
    * `cp` vem em centésimos de peão, e `mate` em número de lances até o mate —
-   * ambas na perspectiva de QUEM TEM A VEZ na posição dada.
+   * ambas na perspectiva de QUEM TEM A VEZ na posição dada. `pv` é a sequência que
+   * o motor espera (UCI), começando pelo melhor lance.
    */
   async analyze(
     fen: string,
     movetimeMs = 900,
-  ): Promise<{ best: string; cp?: number; mate?: number }> {
+  ): Promise<{ best: string; cp?: number; mate?: number; pv: string[] }> {
     await this.reservarBusca();
-    this.ultimoCp = undefined;
-    this.ultimoMate = undefined;
     const best = await this.go(fen, movetimeMs);
-    return { best, cp: this.ultimoCp, mate: this.ultimoMate };
+    return {
+      best,
+      cp: this.ultimoCp,
+      mate: this.ultimoMate,
+      pv: this.pvPorLance.get(best) ?? [best],
+    };
   }
 
   /**
@@ -274,6 +290,10 @@ export class Engine {
       await this.esperarOcioso();
     }
     if (meu !== this.pedido) throw new BuscaCancelada();
+    // Busca nova: nada da anterior pode sobrar na avaliação.
+    this.ultimoCp = undefined;
+    this.ultimoMate = undefined;
+    this.pvPorLance.clear();
   }
 
   private ficouOcioso(): void {

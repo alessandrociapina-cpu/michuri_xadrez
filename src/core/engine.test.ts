@@ -8,6 +8,8 @@ class WorkerFalso {
   onerror: unknown;
   onmessageerror: unknown;
   static goSobreposto = 0;
+  /** Linhas "info" que o motor emite antes do próximo "bestmove". */
+  static infos: string[] = [];
   private fen = '';
   private timer?: ReturnType<typeof setTimeout>;
   private devendo = 0;
@@ -18,6 +20,7 @@ class WorkerFalso {
     this.timer = undefined;
     const n = this.devendo;
     this.devendo = 0;
+    WorkerFalso.infos.forEach((l) => this.diz(l));
     for (let i = 0; i < n; i++) this.diz(`bestmove ${this.fen}`);
   };
   postMessage(m: string) {
@@ -46,6 +49,7 @@ class WorkerFalso {
 
 beforeEach(() => {
   WorkerFalso.goSobreposto = 0;
+  WorkerFalso.infos = [];
   vi.stubGlobal('Worker', WorkerFalso);
 });
 
@@ -59,6 +63,27 @@ describe('Engine', () => {
     for (const p of ['A', 'B', 'C', 'D']) r.push((await e.analyze(p, 20)).best);
     expect(r).toEqual(['A', 'B', 'C', 'D']);
     expect(WorkerFalso.goSobreposto).toBe(0);
+  });
+
+  it('ignora a última linha provisória (nota-limite e variante cortada)', async () => {
+    WorkerFalso.infos = [
+      'info depth 10 seldepth 13 multipv 1 score cp 218 nodes 9 pv d2d4 d7d6 f1c4 d8d7',
+      'info depth 11 seldepth 16 multipv 1 score cp 164 upperbound nodes 9 pv d2d4 d7d5',
+    ];
+    const r = await new Engine().analyze('d2d4', 10); // o motor falso devolve o próprio FEN
+    expect(r).toEqual({ best: 'd2d4', cp: 218, mate: undefined, pv: ['d2d4', 'd7d6', 'f1c4', 'd8d7'] });
+  });
+
+  it('guarda a variante completa quando a última vem cortada, mas aceita um mate curto', async () => {
+    WorkerFalso.infos = [
+      'info depth 12 score cp 40 nodes 9 pv e2e4 e7e5 g1f3 b8c6 f1b5 a7a6',
+      'info depth 13 score cp 42 nodes 9 pv e2e4',
+    ];
+    const r = await new Engine().analyze('e2e4', 10);
+    expect([r.cp, r.pv.length]).toEqual([42, 6]);
+    WorkerFalso.infos.push('info depth 14 score mate 1 nodes 9 pv e2e4');
+    const m = await new Engine().analyze('e2e4', 10);
+    expect([m.mate, m.pv]).toEqual([1, ['e2e4']]);
   });
 
   it('um pedido novo cancela o anterior e recebe a resposta certa', async () => {

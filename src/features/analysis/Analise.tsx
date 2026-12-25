@@ -22,9 +22,15 @@ import {
   type ExplorerResultado,
   type ExplorerGame,
 } from '../../core/lichess';
-import { gerarPuzzlesDeErros, type LadoErros, type Puzzle } from '../../core/puzzles';
+import {
+  errosDaPartida,
+  gerarPuzzlesDeErros,
+  type LadoErros,
+  type Puzzle,
+} from '../../core/puzzles';
 import { registrarAnalise } from '../../core/progresso';
 import { PARTIDAS_FAMOSAS, type JogoFamoso } from './famousGames';
+import { RevisaoErros } from './RevisaoErros';
 import './Analise.css';
 
 type Profundidade = 'rapida' | 'padrao' | 'profunda';
@@ -61,7 +67,6 @@ export function Analise({
   onEntrarLichess,
   onSairLichess,
   onErrosPuzzles,
-  onTreinarErros,
 }: {
   ativo: boolean;
   pgnInicial?: PgnEnviado;
@@ -70,7 +75,6 @@ export function Analise({
   onEntrarLichess: () => void;
   onSairLichess: () => void;
   onErrosPuzzles: (p: Puzzle[]) => void;
-  onTreinarErros: (p: Puzzle[]) => void;
 }) {
   const engineRef = useRef<Engine | null>(null);
   const analiseIdRef = useRef(0); // muda ao cancelar ou trocar de partida
@@ -98,6 +102,8 @@ export function Analise({
   // quem são os erros a treinar.
   const [voce, setVoce] = useState<Orientacao | undefined>();
   const [ladoErros, setLadoErros] = useState<LadoErros>('ambos');
+  const [revisando, setRevisando] = useState(false); // revisão de erros aberta
+  const layoutRef = useRef<HTMLDivElement | null>(null);
 
   // Base de dados Lichess (Módulo 2): explorer de partidas de mestres.
   const [nuvemAberta, setNuvemAberta] = useState(false);
@@ -160,6 +166,7 @@ export function Analise({
       setJogo(opcoes.jogo ?? null);
       setVoce(lado);
       setLadoErros(lado ?? 'ambos');
+      setRevisando(false);
       setAviso(undefined);
       setMostrarImport(false);
       setTocando(false);
@@ -297,7 +304,8 @@ export function Analise({
   // NÃO zeramos o valor anterior ao trocar de posição (a barra mantém o último e
   // desliza), evitando o efeito de piscar. Debounce de 350 ms.
   useEffect(() => {
-    if (!aoVivo || !ativo || posicao.fim || analisando) return;
+    // Na revisão de erros ela fica parada: entregaria a resposta e disputaria o motor.
+    if (!aoVivo || !ativo || posicao.fim || analisando || revisando) return;
     const fen = posicao.fen;
     const brancasVez = posicao.brancasVez;
     const depth = profViva === 'inf' ? undefined : profViva === 'd14' ? 14 : 18;
@@ -314,7 +322,7 @@ export function Analise({
       engineRef.current?.stopLive();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aoVivo, ativo, analisando, posicao.fen, posicao.fim, posicao.brancasVez, profViva]);
+  }, [aoVivo, ativo, analisando, revisando, posicao.fen, posicao.fim, posicao.brancasVez, profViva]);
 
   // Desliga a análise ao vivo ao sair da aba (libera o motor).
   useEffect(() => {
@@ -462,11 +470,29 @@ export function Analise({
     }
   }, [sans, analisando, profundidade, garantirEngine, voce, onErrosPuzzles]);
 
-  // Erros que o botão "Treinar" vai abrir, conforme o lado escolhido.
+  // Erros que o botão "Treinar" vai rever, conforme o lado escolhido.
   const errosTreino = useMemo(
-    () => (relatorio ? gerarPuzzlesDeErros(relatorio, ladoErros, voce) : []),
-    [relatorio, ladoErros, voce],
+    () => (relatorio ? errosDaPartida(relatorio, ladoErros) : []),
+    [relatorio, ladoErros],
   );
+
+  // Abre a revisão ali mesmo, na partida. Os erros de um lado escolhido numa
+  // partida importada também vão para "Meus erros"; os de partidas famosas, não.
+  const treinarErros = useCallback(() => {
+    if (!relatorio) return;
+    if (!jogo && ladoErros !== 'ambos') {
+      onErrosPuzzles(gerarPuzzlesDeErros(relatorio, ladoErros, voce));
+    }
+    setTocando(false);
+    setRevisando(true);
+  }, [relatorio, jogo, ladoErros, voce, onErrosPuzzles]);
+
+  const sairDaRevisao = useCallback((p: number) => {
+    setRevisando(false);
+    setPly(p);
+    // Volta ao tabuleiro da análise, já no lance que estava sendo revisto.
+    requestAnimationFrame(() => layoutRef.current?.scrollIntoView({ block: 'start' }));
+  }, []);
 
   const alternarMudo = useCallback(() => {
     const novo = !mudo;
@@ -477,7 +503,7 @@ export function Analise({
 
   // Atalhos de teclado: setas para navegar.
   useEffect(() => {
-    if (!ativo) return;
+    if (!ativo || revisando) return;
     const h = (e: KeyboardEvent) => {
       if (e.key === 'ArrowRight') irPara(ply + 1);
       else if (e.key === 'ArrowLeft') irPara(ply - 1, false);
@@ -486,7 +512,7 @@ export function Analise({
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [ativo, ply, sans.length, irPara]);
+  }, [ativo, revisando, ply, sans.length, irPara]);
 
   const temPartida = sans.length > 0;
   const lanceAtual = relatorio && ply > 0 ? relatorio.lances[ply - 1] : undefined;
@@ -507,8 +533,20 @@ export function Analise({
   }
   const linhaPv = vivoAtual ? pvParaPtbr(vivoAtual.fen, vivoAtual.pv, 5) : '';
 
+  if (revisando && relatorio) {
+    return (
+      <RevisaoErros
+        erros={errosTreino}
+        lances={relatorio.lances}
+        voce={voce}
+        obterMotor={garantirEngine}
+        onSair={sairDaRevisao}
+      />
+    );
+  }
+
   return (
-    <div className="ana-layout">
+    <div className="ana-layout" ref={layoutRef}>
       <div className="board-col">
         {avalExibida !== null && (
           <div className="ana-aval-ext">
@@ -780,7 +818,7 @@ export function Analise({
             </select>
             <button
               className="btn primary ana-treinar"
-              onClick={() => onTreinarErros(errosTreino)}
+              onClick={treinarErros}
               disabled={errosTreino.length === 0}
             >
               {errosTreino.length === 0

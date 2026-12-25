@@ -1,6 +1,6 @@
 import { Chess } from './chess';
 import { sanParaPtBr } from './notation';
-import type { Relatorio } from './analysis';
+import type { LanceAnalisado, Relatorio } from './analysis';
 
 // Modelo unificado de puzzle, usado tanto pelos problemas do Lichess quanto pelos
 // gerados a partir dos SEUS erros numa partida analisada.
@@ -25,6 +25,32 @@ export type Puzzle = {
 /** De quem são os erros a treinar. */
 export type LadoErros = 'white' | 'black' | 'ambos';
 
+/** Aplica um lance UCI a um FEN; null se for ilegal. */
+export function lanceUci(fen: string, uci: string) {
+  const c = new Chess(fen);
+  try {
+    const m = c.move({
+      from: uci.slice(0, 2),
+      to: uci.slice(2, 4),
+      promotion: uci.length > 4 ? uci.slice(4) : undefined,
+    });
+    return { san: m.san, from: m.from, to: m.to, fen: c.fen(), mate: c.isCheckmate(), fim: c.isGameOver() };
+  } catch {
+    return null;
+  }
+}
+
+/** Erros e erros graves da partida (de um lado ou dos dois) que têm um melhor lance válido. */
+export function errosDaPartida(relatorio: Relatorio, lado: LadoErros = 'ambos'): LanceAnalisado[] {
+  return relatorio.lances.filter(
+    (l) =>
+      (lado === 'ambos' || l.cor === lado) &&
+      (l.classe === 'erro' || l.classe === 'errograve') &&
+      !!l.melhorUci &&
+      lanceUci(l.fenAntes, l.melhorUci) !== null,
+  );
+}
+
 /**
  * Gera puzzles a partir dos erros/erros graves de uma partida analisada: a
  * posição é a de ANTES do lance ruim, e a solução é o melhor lance do motor.
@@ -37,28 +63,12 @@ export function gerarPuzzlesDeErros(
   voce?: 'white' | 'black',
 ): Puzzle[] {
   const puzzles: Puzzle[] = [];
-  for (const l of relatorio.lances) {
-    if (lado !== 'ambos' && l.cor !== lado) continue;
-    if (l.classe !== 'erro' && l.classe !== 'errograve') continue;
-    if (!l.melhorUci || !l.fenAntes) continue;
-    // Confere se o melhor lance é legal na posição (segurança).
-    const c = new Chess(l.fenAntes);
-    let ok = false;
-    try {
-      ok = !!c.move({
-        from: l.melhorUci.slice(0, 2),
-        to: l.melhorUci.slice(2, 4),
-        promotion: l.melhorUci.length > 4 ? l.melhorUci.slice(4) : undefined,
-      });
-    } catch {
-      ok = false;
-    }
-    if (!ok) continue;
+  for (const l of errosDaPartida(relatorio, lado)) {
     const pontos = l.cor === 'black' ? '...' : '.';
     puzzles.push({
       id: `erro-${l.ply}`,
       fen: l.fenAntes,
-      solucao: [l.melhorUci],
+      solucao: [l.melhorUci!],
       orientacao: l.cor,
       fonte: 'erro',
       titulo: `Lance ${l.numero}${pontos} — ${l.classe === 'errograve' ? 'erro grave' : 'erro'}`,

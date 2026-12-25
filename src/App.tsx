@@ -36,21 +36,12 @@ export function App() {
   // Puzzles gerados a partir dos erros da última partida analisada (guardados no
   // aparelho, para não sumirem ao recarregar).
   const [errosPuzzles, setErrosPuzzles] = useState<Puzzle[]>(carregarErros);
-  const [abrirErros, setAbrirErros] = useState(0);
 
   const receberErros = useCallback((p: Puzzle[]) => {
     if (p.length === 0) return; // partida limpa: mantém os erros anteriores para treino
     setErrosPuzzles(p);
     salvarErros(p);
   }, []);
-  const treinarErros = useCallback(
-    (p: Puzzle[]) => {
-      receberErros(p);
-      setAba('puzzles');
-      setAbrirErros((n) => n + 1);
-    },
-    [receberErros],
-  );
 
   // No boot: se a URL for um retorno do OAuth, conclui o login e abre a Análise.
   useEffect(() => {
@@ -170,11 +161,10 @@ export function App() {
             onEntrarLichess={entrarLichess}
             onSairLichess={sairLichess}
             onErrosPuzzles={receberErros}
-            onTreinarErros={treinarErros}
           />
         </section>
         <section hidden={aba !== 'puzzles'} aria-hidden={aba !== 'puzzles'}>
-          <Puzzles ativo={aba === 'puzzles'} errosPuzzles={errosPuzzles} abrirErros={abrirErros} />
+          <Puzzles ativo={aba === 'puzzles'} errosPuzzles={errosPuzzles} />
         </section>
       </main>
     </div>

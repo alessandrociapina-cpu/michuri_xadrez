@@ -3,7 +3,9 @@ import { Chess } from './chess';
 import { analisarPartida, classificarLance, type Relatorio } from './analysis';
 import type { Engine } from './engine';
 import { gerarPgn, lerPgn, pgnPtParaEn } from './pgn';
-import { carregarErros, gerarPuzzlesDeErros, salvarErros } from './puzzles';
+import { carregarErros, errosDaPartida, gerarPuzzlesDeErros, lanceUci, salvarErros } from './puzzles';
+import { julgarTentativa, quadrosDaLinha, situacao, textoDaLinha } from './revisao';
+import { sanParaPtBr } from './notation';
 import { carregarPartida, desfazerLance, lancesDoJogador, salvarPartida } from './partida';
 
 // localStorage mínimo (os testes rodam em Node).
@@ -27,7 +29,7 @@ function motor(evs: { cp?: number; mate?: number; best?: string }[]): Engine {
   let i = 0;
   return {
     pronto: Promise.resolve(),
-    analyze: async () => ({ best: 'g1f3', ...evs[i++] }),
+    analyze: async () => ({ best: 'g1f3', pv: [], ...evs[i++] }),
   } as unknown as Engine;
 }
 
@@ -115,6 +117,53 @@ describe('puzzles dos erros', () => {
     expect(carregarErros()).toEqual([]);
     localStorage.setItem('michuri_erros', '{quebrado');
     expect(carregarErros()).toEqual([]);
+  });
+});
+
+describe('revisão de erros', () => {
+  // As pretas (melhor: ...e5) estavam iguais e erraram com ...a6.
+  const erroDasPretas = async () => {
+    const r = (await analisarPartida(
+      ['e4', 'a6'],
+      motor([
+        { cp: 20, best: 'e2e4' },
+        { cp: -20, best: 'e7e5' },
+        { cp: 400, best: 'd2d4' },
+      ]),
+      1,
+    ))!;
+    return errosDaPartida(r, 'black')[0];
+  };
+  it('aceita o melhor lance e qualquer outro que mantenha a posição', async () => {
+    const e = await erroDasPretas();
+    expect(julgarTentativa(e, 'e7e5', { cp: 20 }).julgamento).toBe('melhor');
+    expect(julgarTentativa(e, 'c7c5', { cp: 60 })).toEqual({ julgamento: 'bom', avalBrancas: 60 });
+  });
+  it('distingue "melhorou um pouco" de "continua sendo erro"', async () => {
+    const e = await erroDasPretas();
+    expect(julgarTentativa(e, 'f7f6', { cp: 150 }).julgamento).toBe('fraco');
+    expect(julgarTentativa(e, 'g7g5', { cp: 350 }).julgamento).toBe('ruim');
+    expect(julgarTentativa(e, 'g7g5', { mate: 2 }).julgamento).toBe('ruim');
+    // Se o cálculo mais longo mostra que nem o melhor lance salvava, vale a nota dele.
+    expect(julgarTentativa(e, 'f7f6', { cp: 150 }, 120).julgamento).toBe('bom');
+  });
+  it('monta a linha no tabuleiro e para num lance impossível', async () => {
+    const e = await erroDasPretas();
+    const q = quadrosDaLinha(e.fenAntes, ['e7e5', 'g1f3', 'b8c6', 'a1a8', 'e2e4']);
+    expect(q).toHaveLength(4);
+    expect(q[3].lance).toEqual(['b8', 'c6']);
+    expect(textoDaLinha(q, sanParaPtBr)).toBe('1... e5 2. Cf3 Cc6');
+  });
+  it('explica a avaliação em palavras', () => {
+    expect(situacao(-10)).toBe('posição igual');
+    expect(situacao(430)).toBe('brancas ganhando');
+    expect(situacao(-200)).toBe('pretas melhor');
+    expect(situacao(-99800)).toBe('pretas com mate forçado');
+  });
+  it('reconhece mate e recusa lance ilegal', () => {
+    const c = jogar('e4', 'e5', 'Qh5', 'Nc6', 'Bc4', 'Nf6');
+    expect(lanceUci(c.fen(), 'h5f7')?.mate).toBe(true);
+    expect(lanceUci(c.fen(), 'h5h1')).toBeNull();
   });
 });
 

@@ -36,6 +36,10 @@ export type LanceAnalisado = {
   melhorPtbr?: string;
   /** Melhor lance do motor em UCI (ex.: "e2e4") — usado para gerar puzzles. */
   melhorUci?: string;
+  /** Sequência esperada (UCI) a partir do melhor lance, na posição ANTES do lance. */
+  pvMelhor: string[];
+  /** Sequência esperada (UCI) DEPOIS do lance jogado — mostra como ele é castigado. */
+  pvDepois: string[];
   /** FEN ANTES do lance (posição em que o jogador errou) — para puzzles. */
   fenAntes: string;
   /** Avaliação (cp, perspectiva das BRANCAS) antes e depois do lance. */
@@ -60,7 +64,7 @@ export type Relatorio = {
 const VALOR: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 
 /** Converte cp/mate do motor numa pontuação única em cp (mate = valor enorme). */
-function paraCp(cp?: number, mate?: number): number {
+export function paraCp(cp?: number, mate?: number): number {
   if (mate !== undefined) {
     const GRANDE = 100000;
     // mate > 0: vamos dar mate; mate < 0: vamos levar. Lances até o mate reduzem
@@ -71,7 +75,7 @@ function paraCp(cp?: number, mate?: number): number {
 }
 
 /** Probabilidade de vitória (0–100) a partir do cp — fórmula do Lichess. */
-function winPct(cp: number): number {
+export function winPct(cp: number): number {
   const v = 2 / (1 + Math.exp(-0.00368208 * cp)) - 1;
   return 50 + 50 * v;
 }
@@ -204,6 +208,7 @@ export async function analisarPartida(
   const total = N + 1;
   const evalVez: number[] = new Array(total).fill(0);
   const melhorUci: (string | undefined)[] = new Array(total).fill(undefined);
+  const pvs: string[][] = new Array(total).fill([]);
   const ehMate: boolean[] = new Array(total).fill(false);
   for (let k = 0; k < total; k++) {
     if (deveAbortar?.()) return null;
@@ -216,6 +221,7 @@ export async function analisarPartida(
       const r = await eng.analyze(fens[k], movetimeMs);
       evalVez[k] = paraCp(r.cp, r.mate);
       melhorUci[k] = r.best;
+      pvs[k] = r.pv;
       ehMate[k] = r.mate !== undefined;
     }
     onProgresso?.(k + 1, total);
@@ -272,6 +278,8 @@ export async function analisarPartida(
       fenAntes: fens[k],
       melhorPtbr: uciParaPtbr(fens[k], melhorUci[k]),
       melhorUci: melhorUci[k],
+      pvMelhor: pvs[k],
+      pvDepois: pvs[k + 1],
       avalAntesBrancas: evalBrancas(k),
       avalDepoisBrancas: evalBrancas(k + 1),
       perda,
